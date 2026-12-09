@@ -128,9 +128,9 @@ describe("detectLinks", () => {
     });
   });
 
-  test("detects Instagram posts, reels, and share links while stripping igsh tracking", () => {
+  test("detects Instagram /p/ posts (including utm_source & lqvp copy links), reels, and share links", () => {
     const content = [
-      "https://www.instagram.com/p/C9abcDEF123/?igsh=MzRlODBiNWFlZA==",
+      "https://www.instagram.com/p/DgsJkWXHUew/?utm_source=ig_web_copy_link&lqvp=NTc4MTIwNjQ2YQ==",
       "https://www.instagram.com/reels/D1xyz987/?utm_source=ig_web",
       "https://www.instagram.com/natgeo/reel/E2uvw456/",
       "https://www.instagram.com/share/reel/BAcDef123",
@@ -140,8 +140,8 @@ describe("detectLinks", () => {
     expect(links).toHaveLength(4);
     expect(links[0]).toMatchObject({
       platform: "instagram",
-      cleanUrl: "https://www.instagram.com/p/C9abcDEF123/",
-      postId: "C9abcDEF123",
+      cleanUrl: "https://www.instagram.com/p/DgsJkWXHUew/",
+      postId: "DgsJkWXHUew",
       kind: "post",
       isShortLink: false,
     });
@@ -235,6 +235,9 @@ describe("detectLinks", () => {
       "https://tnktok.com/@user/video/55555",
       "https://vxtiktok.com/@user/video/66666",
       "https://tfxktok.com/@user/video/77777",
+      "https://oginstagram.com/p/DgsJkWXHUew/",
+      "https://d.oginstagram.com/p/DgsJkWXHUew/",
+      "https://zzinstagram.com/p/DgsJkWXHUew/",
       "https://kkinstagram.com/p/AAA111/",
       "https://vxinstagram.com/reel/BBB222/",
       "https://ddinstagram.com/p/CCC333/",

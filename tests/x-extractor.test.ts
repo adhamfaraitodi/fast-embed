@@ -15,7 +15,7 @@ const sampleXLink: DetectedLink = {
 };
 
 describe("extractXPost", () => {
-  test("extracts multi-photo tweet via fxtwitter JSON API (fast path)", async () => {
+  test("extracts multi-photo tweet with author avatar, likes, and retweets via fxtwitter JSON API", async () => {
     const mockFetch: FetchLike = async (input) => {
       const url = String(input);
       expect(url).toBe("https://api.fxtwitter.com/alice/status/189900112233");
@@ -25,7 +25,13 @@ describe("extractXPost", () => {
           url: "https://x.com/alice/status/189900112233",
           text: "Check out these 2 shots!",
           created_timestamp: 1730000000,
-          author: { name: "Alice", screen_name: "alice" },
+          likes: 1223,
+          retweets: 95,
+          author: {
+            name: "Alice",
+            screen_name: "alice",
+            avatar_url: "https://pbs.twimg.com/profile_images/1/alice_200x200.jpg",
+          },
           media: {
             photos: [
               { url: "https://pbs.twimg.com/media/p1.jpg", width: 1200, height: 800, altText: "Shot 1" },
@@ -46,7 +52,10 @@ describe("extractXPost", () => {
     expect(post?.source).toBe("api");
     expect(post?.authorName).toBe("Alice");
     expect(post?.authorHandle).toBe("alice");
+    expect(post?.authorAvatarUrl).toBe("https://pbs.twimg.com/profile_images/1/alice_200x200.jpg");
     expect(post?.caption).toBe("Check out these 2 shots!");
+    expect(post?.likesText).toBe("1.2K");
+    expect(post?.repostsText).toBe("95");
     expect(post?.createdTimestamp).toBe(1730000000);
     expect(post?.media).toHaveLength(2);
     expect(post?.media[0]).toMatchObject({
@@ -64,7 +73,13 @@ describe("extractXPost", () => {
           url: "https://x.com/alice/status/189900112233",
           text: "Watch this clip",
           created_timestamp: 1730000100,
-          author: { name: "Alice", screen_name: "alice" },
+          likes: 260,
+          retweets: 24,
+          author: {
+            name: "Alice",
+            screen_name: "alice",
+            avatar_url: "https://pbs.twimg.com/profile_images/1/alice_200x200.jpg",
+          },
           media: {
             videos: [
               {
@@ -87,6 +102,9 @@ describe("extractXPost", () => {
     });
 
     expect(post?.source).toBe("api");
+    expect(post?.authorAvatarUrl).toBe("https://pbs.twimg.com/profile_images/1/alice_200x200.jpg");
+    expect(post?.likesText).toBe("260");
+    expect(post?.repostsText).toBe("24");
     expect(post?.media).toHaveLength(1);
     expect(post?.media[0]).toMatchObject({
       type: "video",
@@ -149,6 +167,104 @@ describe("extractXPost", () => {
       url: "https://video.twimg.com/amplify_video/1/vid/avc1/720x1114/high.mp4?tag=29",
       thumbnailUrl: "https://pbs.twimg.com/thumb.jpg",
     });
+  });
+
+  test("steps down from 4K variant to 1080p MP4 when 4K estimated byte size approaches Discord MediaGallery 50 MB limit", async () => {
+    const mockFetch: FetchLike = async () =>
+      Response.json({
+        code: 200,
+        tweet: {
+          url: "https://x.com/nikulli/status/2130502950808064100",
+          text: "#リリー\nThe video seems sharper now.✨",
+          likes: 1223,
+          retweets: 95,
+          author: {
+            name: "Nikulli",
+            screen_name: "nikulli",
+            avatar_url: "https://pbs.twimg.com/profile_images/2129/WF6A5_200x200.jpg",
+          },
+          media: {
+            videos: [
+              {
+                url: "https://video.twimg.com/amplify_video/1/vid/avc1/3840x2160/4k.mp4?tag=29",
+                thumbnail_url: "https://pbs.twimg.com/amplify_video_thumb/1/img/thumb.jpg",
+                duration: 15.583,
+                width: 3840,
+                height: 2160,
+                type: "video",
+                variants: [
+                  {
+                    url: "https://video.twimg.com/amplify_video/1/vid/avc1/1280x720/720p.mp4?tag=29",
+                    bitrate: 2_176_000,
+                    content_type: "video/mp4",
+                  },
+                  {
+                    url: "https://video.twimg.com/amplify_video/1/vid/avc1/1920x1080/1080p.mp4?tag=29",
+                    bitrate: 10_368_000,
+                    content_type: "video/mp4",
+                  },
+                  {
+                    url: "https://video.twimg.com/amplify_video/1/vid/avc1/3840x2160/4k.mp4?tag=29",
+                    bitrate: 25_128_000,
+                    content_type: "video/mp4",
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      });
+
+    const post = await extractXPost(sampleXLink, {
+      fetchImpl: mockFetch,
+      timeoutMs: 1000,
+      maxVideoSizeBytes: 50 * 1024 * 1024,
+      proxyVerifier: new ProxyVerifier({ fetchImpl: mockFetch }),
+    });
+
+    expect(post?.oversizedVideo).toBeFalsy();
+    expect(post?.media[0]?.url).toBe(
+      "https://video.twimg.com/amplify_video/1/vid/avc1/1920x1080/1080p.mp4?tag=29"
+    );
+  });
+
+  test("marks oversizedVideo=true when even the smallest MP4 variant exceeds maxVideoSizeBytes", async () => {
+    const mockFetch: FetchLike = async () =>
+      Response.json({
+        code: 200,
+        tweet: {
+          url: "https://x.com/long/status/99",
+          text: "Long 4K podcast",
+          author: { name: "Long", screen_name: "long" },
+          media: {
+            videos: [
+              {
+                url: "https://video.twimg.com/long.mp4",
+                thumbnail_url: "https://pbs.twimg.com/long.jpg",
+                duration: 900,
+                type: "video",
+                variants: [
+                  {
+                    url: "https://video.twimg.com/long-low.mp4",
+                    bitrate: 832_000,
+                    content_type: "video/mp4",
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      });
+
+    const post = await extractXPost(sampleXLink, {
+      fetchImpl: mockFetch,
+      timeoutMs: 1000,
+      maxVideoSizeBytes: 50 * 1024 * 1024,
+      proxyVerifier: new ProxyVerifier({ fetchImpl: mockFetch }),
+    });
+
+    expect(post?.oversizedVideo).toBe(true);
+    expect(post?.media[0]?.sizeBytes).toBeGreaterThan(50 * 1024 * 1024);
   });
 
   test("falls back to verified fixupx/vxtwitter proxy when JSON API fails", async () => {

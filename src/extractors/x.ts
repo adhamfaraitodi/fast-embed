@@ -1,4 +1,5 @@
 import type { DetectedLink, ExtractedPost, FetchLike, MediaItem } from "../types";
+import { formatCompactCount } from "../utils/format";
 import type { ProxyVerifier } from "../utils/proxy-verifier";
 import type { YtDlpExtractor } from "../utils/ytdlp-fallback";
 
@@ -36,9 +37,12 @@ interface FxTwitterResponse {
     url?: string;
     text?: string;
     created_timestamp?: number;
+    likes?: number;
+    retweets?: number;
     author?: {
       name?: string;
       screen_name?: string;
+      avatar_url?: string;
     };
     media?: {
       all?: FxTwitterMediaItem[];
@@ -51,33 +55,67 @@ interface FxTwitterResponse {
 export interface XExtractorDeps {
   fetchImpl?: FetchLike;
   timeoutMs: number;
+  maxVideoSizeBytes?: number;
   proxyVerifier: ProxyVerifier;
   ytdlp?: YtDlpExtractor;
 }
+
+const DEFAULT_MAX_VIDEO_BYTES = 50 * 1024 * 1024;
+const SAFE_MEDIA_GALLERY_BYTES = 42 * 1024 * 1024;
 
 function isDirectMp4Url(url: string): boolean {
   return /\.mp4(?:$|\?)/i.test(url) && !/\.m3u8(?:$|\?)/i.test(url);
 }
 
-function pickBestMp4Url(vid: FxTwitterVideo): string | null {
-  if (vid.url && isDirectMp4Url(vid.url)) {
-    return vid.url;
+interface PickedMp4Variant {
+  url: string;
+  estimatedBytes?: number;
+  oversized: boolean;
+}
+
+function pickBestMp4Variant(vid: FxTwitterVideo, maxVideoSizeBytes: number): PickedMp4Variant | null {
+  const seen = new Set<string>();
+  const candidates: Array<{ url: string; bitrate: number }> = [];
+
+  for (const v of [...(vid.variants ?? []), ...(vid.formats ?? [])]) {
+    if (!v.url || seen.has(v.url)) continue;
+    if (v.content_type === "video/mp4" || v.container === "mp4" || isDirectMp4Url(v.url)) {
+      seen.add(v.url);
+      candidates.push({ url: v.url, bitrate: v.bitrate ?? 0 });
+    }
   }
 
-  const candidates = [...(vid.variants ?? []), ...(vid.formats ?? [])].filter(
-    (v): v is FxTwitterVideoVariant & { url: string } =>
-      Boolean(
-        v.url &&
-          (v.content_type === "video/mp4" || v.container === "mp4" || isDirectMp4Url(v.url))
-      )
-  );
-
-  if (candidates.length > 0) {
-    candidates.sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0));
-    return candidates[0]?.url ?? null;
+  if (candidates.length === 0) {
+    if (!vid.url) return null;
+    return { url: vid.url, oversized: false };
   }
 
-  return vid.url || null;
+  candidates.sort((a, b) => b.bitrate - a.bitrate);
+
+  const durationSec = vid.duration && Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 0;
+  if (durationSec > 0) {
+    const safeCeiling = Math.min(maxVideoSizeBytes, SAFE_MEDIA_GALLERY_BYTES);
+    for (const c of candidates) {
+      if (c.bitrate <= 0) {
+        return { url: c.url, oversized: false };
+      }
+      const estimatedBytes = Math.round((c.bitrate * durationSec) / 8);
+      if (estimatedBytes <= safeCeiling) {
+        return { url: c.url, estimatedBytes, oversized: false };
+      }
+    }
+
+    const smallest = candidates[candidates.length - 1]!;
+    const smallestBytes =
+      smallest.bitrate > 0 ? Math.round((smallest.bitrate * durationSec) / 8) : undefined;
+    return {
+      url: smallest.url,
+      estimatedBytes: smallestBytes,
+      oversized: smallestBytes !== undefined && smallestBytes > maxVideoSizeBytes,
+    };
+  }
+
+  return { url: candidates[0]!.url, oversized: false };
 }
 
 async function fetchJsonWithTimeout<T>(
@@ -111,6 +149,7 @@ export async function extractXPost(
   deps: XExtractorDeps
 ): Promise<ExtractedPost | null> {
   const fetchImpl = deps.fetchImpl ?? fetch;
+  const maxVideoSizeBytes = deps.maxVideoSizeBytes ?? DEFAULT_MAX_VIDEO_BYTES;
   const user = link.username ?? "i";
   const postId = link.postId;
 
@@ -124,6 +163,7 @@ export async function extractXPost(
   if (tweet) {
     const media: MediaItem[] = [];
     const seenUrls = new Set<string>();
+    let oversizedVideo = false;
 
     const videoSources: FxTwitterVideo[] =
       tweet.media?.videos && tweet.media.videos.length > 0
@@ -134,16 +174,20 @@ export async function extractXPost(
           );
 
     for (const vid of videoSources) {
-      const mp4Url = pickBestMp4Url(vid);
-      if (!mp4Url || seenUrls.has(mp4Url)) continue;
-      seenUrls.add(mp4Url);
+      const picked = pickBestMp4Variant(vid, maxVideoSizeBytes);
+      if (!picked || seenUrls.has(picked.url)) continue;
+      seenUrls.add(picked.url);
+      if (picked.oversized) {
+        oversizedVideo = true;
+      }
       media.push({
         type: vid.type === "gif" || vid.type === "animated_gif" ? "gif" : "video",
-        url: mp4Url,
+        url: picked.url,
         thumbnailUrl: vid.thumbnail_url,
         width: vid.width,
         height: vid.height,
         durationSec: vid.duration,
+        sizeBytes: picked.estimatedBytes,
       });
     }
 
@@ -171,9 +215,13 @@ export async function extractXPost(
       canonicalUrl: tweet.url ?? link.cleanUrl,
       authorName: tweet.author?.name,
       authorHandle: tweet.author?.screen_name ?? (user !== "i" ? user : undefined),
+      authorAvatarUrl: tweet.author?.avatar_url,
       caption: tweet.text?.trim() || undefined,
+      likesText: formatCompactCount(tweet.likes),
+      repostsText: formatCompactCount(tweet.retweets),
       createdTimestamp: tweet.created_timestamp,
       media,
+      oversizedVideo: oversizedVideo || undefined,
       spoiler: link.spoiler,
     };
   }

@@ -20,8 +20,8 @@ Bot Discord auto-embed super ringan berbasis **Bun + `discord.js`** untuk menamp
 | **Facebook** | `fb.watch/<code>/`, `facebook.com/share/r|v|p/<code>/`, `facebook.com/reel/<id>/`, `facebook.com/watch/?v=<id>`, `facebook.com/<page>/videos/<id>`, `facebook.com/<page>/posts/<id>`, `facebook.com/photo/?fbid=<id>` |
 
 Fitur deteksi tambahan:
-- Otomatis membersihkan parameter tracking (`?s=20`, `?si=...`, `?igsh=...`, `?mibextid=...`, `?_t=...`, dll.).
-- Mengabaikan link yang di-suppress dengan `<https://...>` dan link yang sudah memakai domain proxy (`fixupx.com`, `tnktok.com`, `kkinstagram.com`, `facebed.com`, dll.).
+- Otomatis membersihkan parameter tracking (`?s=20`, `?si=...`, `?igsh=...`, `?utm_source=ig_web_copy_link`, `?lqvp=...`, `?mibextid=...`, `?_t=...`, dll.).
+- Mengabaikan link yang di-suppress dengan `<https://...>` dan link yang sudah memakai domain proxy (`fixupx.com`, `tnktok.com`, `oginstagram.com`, `facebed.com`, dll.).
 - Menghormati spoiler Discord (`||https://...||`).
 - Otomatis menyembunyikan embed bawaan user (`suppressEmbeds(true)`) tanpa error bila bot tidak punya izin `Manage Messages`.
 
@@ -72,6 +72,26 @@ Hasil pengujian live pertama di Railway (`fast-embed-production.up.railway.app`)
 
 ---
 
+## Ringkasan Sprint 4 (Unified Components V2: Caption, Avatar & Likes/Retweets)
+
+Karena kartu `og:video` klasik Discord menyembunyikan `og:description` dan tidak mendukung foto profil author, Sprint 4 menyatukan tampilan foto & video/GIF direct `.mp4` ke dalam **Unified Discord Components V2 Card**:
+
+1. **Caption Post, Foto Profil Author & Statistik Likes/Retweets (`src/extractors/x.ts`, `src/extractors/tiktok.ts`, `src/utils/format.ts`):** Mengekstrak `avatar_url`, `text` (caption), `likes`, dan `retweets` (serta `avatar`, `digg_count`, `share_count` pada TikTok) dengan pemformat angka ringkas (`1.2K`, `95`, `2.5M`).
+2. **Unified Components V2 Card (`src/bot/formatter.ts`):** Merender header author + timestamp `<t:UNIX:R>` + caption post berdampingan dengan `ThumbnailBuilder` foto profil author (`SectionBuilder`), diikuti inline video/photo player `MediaGalleryBuilder`, baris statistik `-# ❤️ 1.2K  •  🔁 95`, dan tombol `Open on X` dalam satu kartu rapi (tanpa baris `↳ X` terpisah). Stream CDN tanpa ekstensi `.mp4`/`.mov`/`.webm` tetap otomatis memakai `/v/:id` OG Bridge.
+3. **Smart 4K → 1080p Byte-Budget Selection (`src/extractors/x.ts`):** Menghitung estimasi ukuran `(bitrate * duration) / 8` agar video 4K X yang mendekati batas 50 MB / timeout 10 detik proxy `MediaGallery` Discord otomatis memilih varian `1080p` yang tajam dan cepat dimuat.
+
+---
+
+## Ringkasan Sprint 5 (Native Instagram `/p/` & Carousel Support)
+
+Untuk mendukung link post Instagram `/p/<shortcode>/` (termasuk link *Copy Link* dengan `?utm_source=ig_web_copy_link&lqvp=...`) tanpa bergantung pada cookies maupun domain proxy lama yang mati (`kkinstagram`/`vxinstagram`/`ddinstagram`):
+
+1. **Native Polaris SSR JSON Extractor (`src/extractors/instagram.ts`):** Mengekstrak payload `xig_polaris_media` langsung dari HTML SSR Instagram (`<1.2s`, **Zero-Cookies & Zero-Storage**) — mendukung **multi-slide photo/video carousel** (hingga 10 slide), foto tunggal, maupun direct `.mp4` video/Reel lengkap dengan nama & `@username`, **foto profil author**, **caption penuh**, **jumlah likes (`❤️ 3.4K`)**, dan timestamp `<t:UNIX:R>` ke dalam **Unified Discord Components V2 Card**.
+2. **Fallback Widget `/embed/captioned/?_fb_noscript=1` (`src/extractors/instagram.ts`):** Bila halaman utama terkena login gate pada IP datacenter untuk post `/p/`, bot otomatis mem-parsing widget embed publik Instagram (foto `1080p`, avatar, `@username`, caption, dan likes).
+3. **Refresh Verified Proxy (`oginstagram.com`):** Memperbarui fallback proxy Tier 2 dari domain lama yang mati ke `oginstagram.com`, `eeinstagram.com`, dan `zzinstagram.com`.
+
+---
+
 ## Static Performance Benchmark
 
 Benchmark statis (zero-network / fixture deterministik menggunakan presisi `Bun.nanoseconds()`) mengukur overhead murni internal bot pada seluruh *hot-path* melalui [`tests/static-benchmark.test.ts`](tests/static-benchmark.test.ts):
@@ -85,14 +105,14 @@ bun run test:bench
 
 | Operasi / Hot Path | Iterasi | Avg Latency | P95 Latency | Throughput |
 | :--- | ---: | ---: | ---: | ---: |
-| **URL Router:** `detectLinks` (5 URL lintas platform + strip tracking) | 5,000 | `6.07 µs` | `10.40 µs` | `~164,748 ops/s` |
-| **LRU Cache:** `OgCache.set` + `OgCache.get` (kapasitas 1,000 item) | 10,000 | `1.21 µs` | `1.80 µs` | `~824,212 ops/s` |
-| **OG Renderer:** `renderOgHtml` (meta tag video + Twitter player) | 10,000 | `3.69 µs` | `5.30 µs` | `~270,843 ops/s` |
-| **YouTube Parser:** `parseYtInitialData` (~5 KB HTML fixture) | 5,000 | `3.18 µs` | `3.80 µs` | `~314,493 ops/s` |
-| **Formatter:** `buildReplyPayload` (Video/GIF OG Bridge) | 5,000 | `1.24 µs` | `2.10 µs` | `~806,907 ops/s` |
-| **Formatter:** `buildReplyPayload` (Components V2 4x Photo Gallery) | 5,000 | `9.66 µs` | `13.60 µs` | `~103,499 ops/s` |
-| **E2E Pipeline:** `handleMessageCreate` (static X video end-to-end) | 1,000 | `9.38 µs` | `13.70 µs` | `~106,621 ops/s` |
-| **OG HTTP Server:** `Bun.serve` `GET /v/:id` (HTTP loopback penuh) | 400 | `57.34 µs` (`0.06 ms`) | `90.50 µs` (`0.09 ms`) | `~17,438 req/s` |
+| **URL Router:** `detectLinks` (5 URL lintas platform + strip tracking) | 5,000 | `5.81 µs` | `9.70 µs` | `~172,099 ops/s` |
+| **LRU Cache:** `OgCache.set` + `OgCache.get` (kapasitas 1,000 item) | 10,000 | `1.05 µs` | `1.70 µs` | `~954,344 ops/s` |
+| **OG Renderer:** `renderOgHtml` (meta tag video + Twitter player) | 10,000 | `3.58 µs` | `5.00 µs` | `~278,972 ops/s` |
+| **YouTube Parser:** `parseYtInitialData` (~5 KB HTML fixture) | 5,000 | `3.33 µs` | `4.10 µs` | `~300,743 ops/s` |
+| **Formatter:** `buildReplyPayload` (Video OG Bridge) | 5,000 | `1.52 µs` | `2.20 µs` | `~659,483 ops/s` |
+| **Formatter:** `buildReplyPayload` (Unified Components V2 Card) | 5,000 | `8.78 µs` | `12.00 µs` | `~113,923 ops/s` |
+| **E2E Pipeline:** `handleMessageCreate` (Unified X video end-to-end) | 1,000 | `21.45 µs` | `31.70 µs` | `~46,629 ops/s` |
+| **OG HTTP Server:** `Bun.serve` `GET /v/:id` (HTTP loopback penuh) | 400 | `52.24 µs` (`0.05 ms`) | `84.70 µs` (`0.08 ms`) | `~19,141 req/s` |
 
 ---
 
@@ -115,29 +135,30 @@ bun run test:coverage
 ```
 
 ### Hasil Test Coverage Terakhir
-Diukur langsung via `bun test --coverage` (**79/79 tests passed, 0 failed, 284 assertions**):
+Diukur langsung via `bun test --coverage` (**90/90 tests passed, 0 failed, 370 assertions**):
 
 | File | % Funcs | % Lines |
 | :--- | ---: | ---: |
-| **All files** | **90.01%** | **92.42%** |
-| `src/bot/formatter.ts` | 100.00% | 94.58% |
+| **All files** | **89.44%** | **93.04%** |
+| `src/bot/formatter.ts` | 100.00% | 92.54% |
 | `src/bot/handler.ts` | 75.00% | 96.00% |
 | `src/config.ts` | 100.00% | 97.37% |
 | `src/extractors/facebook.ts` | 100.00% | 81.36% |
 | `src/extractors/index.ts` | 100.00% | 100.00% |
-| `src/extractors/instagram.ts` | 100.00% | 81.82% |
-| `src/extractors/tiktok.ts` | 85.71% | 95.73% |
-| `src/extractors/x.ts` | 88.89% | 96.46% |
+| `src/extractors/instagram.ts` | 80.00% | 87.42% |
+| `src/extractors/tiktok.ts` | 85.71% | 96.06% |
+| `src/extractors/x.ts` | 87.50% | 97.16% |
 | `src/extractors/youtube.ts` | 88.89% | 91.79% |
 | `src/server/og-server.ts` | 100.00% | 100.00% |
 | `src/utils/cache.ts` | 100.00% | 100.00% |
 | `src/utils/circuit-breaker.ts` | 100.00% | 100.00% |
 | `src/utils/cookies.ts` | 100.00% | 86.67% |
+| `src/utils/format.ts` | 100.00% | 100.00% |
 | `src/utils/gallerydl-fallback.ts` | 80.00% | 77.57% |
 | `src/utils/html.ts` | 100.00% | 100.00% |
 | `src/utils/proxy-verifier.ts` | 83.33% | 96.83% |
 | `src/utils/redirect.ts` | 33.33% | 90.32% |
-| `src/utils/url-router.ts` | 100.00% | 90.79% |
+| `src/utils/url-router.ts` | 100.00% | 90.97% |
 | `src/utils/ytdlp-fallback.ts` | 75.00% | 78.74% |
 
 ---
@@ -153,14 +174,14 @@ src/
 ├── types.ts                     # Shared TypeScript interfaces
 ├── bot/
 │   ├── client.ts                # Setup discord.js Client & Gateway Intents
-│   ├── formatter.ts             # Builder OG Bridge & Discord Components V2
+│   ├── formatter.ts             # Builder Unified Components V2 & OG Bridge
 │   └── handler.ts               # Event handler messageCreate
 ├── extractors/
 │   ├── index.ts                 # Dispatcher 5 platform
 │   ├── x.ts                     # Extractor X/Twitter
 │   ├── tiktok.ts                # Extractor TikTok
 │   ├── youtube.ts               # Extractor YouTube Community Post (ytInitialData)
-│   ├── instagram.ts             # Extractor Instagram (Fast-First + Circuit Breaker)
+│   ├── instagram.ts             # Extractor Instagram (Native SSR + Proxy + Circuit Breaker)
 │   └── facebook.ts              # Extractor Facebook (Fast-First + Circuit Breaker)
 ├── server/
 │   └── og-server.ts             # Bun.serve endpoint /health & /v/:id
@@ -168,6 +189,7 @@ src/
     ├── cache.ts                 # Ephemeral LRU Cache (metadata-only)
     ├── circuit-breaker.ts       # Simple Circuit Breaker (cooldown 15 menit)
     ├── cookies.ts               # Base64 cookies.txt loader
+    ├── format.ts                # Compact engagement counter formatter (1.2K, 2.5M)
     ├── gallerydl-fallback.ts    # Queued metadata-only gallery-dl safety net
     ├── html.ts                  # Safe OpenGraph HTML renderer
     ├── proxy-verifier.ts        # Verifikasi proxy + host cooldown

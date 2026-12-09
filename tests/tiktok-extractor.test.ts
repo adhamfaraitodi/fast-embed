@@ -34,7 +34,7 @@ describe("extractTikTokPost", () => {
     isShortLink: false,
   };
 
-  test("extracts direct video metadata via TikWM JSON API (fast path)", async () => {
+  test("extracts direct video metadata, avatar, likes, and shares via TikWM JSON API (fast path)", async () => {
     const mockFetch: FetchLike = async (input) => {
       const url = String(input);
       expect(url).toContain("https://www.tikwm.com/api/?url=");
@@ -47,7 +47,13 @@ describe("extractTikTokPost", () => {
           duration: 30,
           size: 8_500_000,
           create_time: 1730100000,
-          author: { nickname: "Chef ID", unique_id: "chef" },
+          digg_count: 15400,
+          share_count: 820,
+          author: {
+            nickname: "Chef ID",
+            unique_id: "chef",
+            avatar: "https://p16.tiktokcdn.com/avatar.jpg",
+          },
         },
       });
     };
@@ -63,6 +69,9 @@ describe("extractTikTokPost", () => {
     expect(post?.source).toBe("api");
     expect(post?.authorName).toBe("Chef ID");
     expect(post?.authorHandle).toBe("chef");
+    expect(post?.authorAvatarUrl).toBe("https://p16.tiktokcdn.com/avatar.jpg");
+    expect(post?.likesText).toBe("15.4K");
+    expect(post?.repostsText).toBe("820");
     expect(post?.oversizedVideo).toBe(false);
     expect(post?.media[0]).toMatchObject({
       type: "video",
@@ -84,7 +93,13 @@ describe("extractTikTokPost", () => {
             "https://p16.tiktokcdn.com/slide2.jpg",
           ],
           create_time: 1730100200,
-          author: { nickname: "Slides", unique_id: "slides" },
+          digg_count: 940,
+          share_count: 12,
+          author: {
+            nickname: "Slides",
+            unique_id: "slides",
+            avatar: "https://p16.tiktokcdn.com/slides-avatar.jpg",
+          },
         },
       });
 
@@ -96,6 +111,9 @@ describe("extractTikTokPost", () => {
     });
 
     expect(post?.source).toBe("api");
+    expect(post?.authorAvatarUrl).toBe("https://p16.tiktokcdn.com/slides-avatar.jpg");
+    expect(post?.likesText).toBe("940");
+    expect(post?.repostsText).toBe("12");
     expect(post?.media).toHaveLength(2);
     expect(post?.media[0]?.type).toBe("image");
     expect(post?.media[1]?.url).toBe("https://p16.tiktokcdn.com/slide2.jpg");

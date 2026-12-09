@@ -11,7 +11,7 @@ import {
   ThumbnailBuilder,
   type MessageReplyOptions,
 } from "discord.js";
-import type { ExtractedPost, Platform } from "../types";
+import type { ExtractedPost, MediaItem, Platform } from "../types";
 import type { OgCache } from "../utils/cache";
 
 const PLATFORM_META: Record<
@@ -52,6 +52,22 @@ function truncate(text: string, maxLength: number): string {
   return `${text.slice(0, maxLength - 1)}…`;
 }
 
+function isValidHttpUrl(url?: string): url is string {
+  if (!url || url.length > 2_048) return false;
+  return /^https?:\/\/\S+$/i.test(url);
+}
+
+function isDirectGalleryMediaItem(item: MediaItem): boolean {
+  if (!isValidHttpUrl(item.url)) return false;
+  if (item.type === "image") return true;
+  try {
+    const pathname = new URL(item.url).pathname;
+    return /\.(?:mp4|mov|webm)$/i.test(pathname);
+  } catch {
+    return false;
+  }
+}
+
 function formatDuration(seconds?: number): string | null {
   if (!seconds || !Number.isFinite(seconds) || seconds <= 0) return null;
   const total = Math.round(seconds);
@@ -83,11 +99,34 @@ function formatAuthorHeader(post: ExtractedPost): string {
     parts.push(post.publishedText);
   }
 
-  if (post.likesText) {
-    parts.push(`👍 ${post.likesText}`);
-  }
-
   return parts.join(" • ");
+}
+
+function formatStatsFooter(post: ExtractedPost): string | null {
+  const stats: string[] = [];
+  if (post.likesText) {
+    stats.push(`❤️ ${post.likesText}`);
+  }
+  if (post.repostsText) {
+    stats.push(`🔁 ${post.repostsText}`);
+  }
+  return stats.length > 0 ? `-# ${stats.join("  •  ")}` : null;
+}
+
+function appendHeaderSection(
+  container: ContainerBuilder,
+  textLines: string,
+  avatarUrl?: string
+): void {
+  if (isValidHttpUrl(avatarUrl)) {
+    container.addSectionComponents(
+      new SectionBuilder()
+        .addTextDisplayComponents(new TextDisplayBuilder().setContent(textLines))
+        .setThumbnailAccessory(new ThumbnailBuilder().setURL(avatarUrl))
+    );
+  } else {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(textLines));
+  }
 }
 
 function buildFallbackProxyUrl(post: ExtractedPost): string {
@@ -100,7 +139,7 @@ function buildFallbackProxyUrl(post: ExtractedPost): string {
   try {
     const parsed = new URL(post.canonicalUrl);
     if (post.platform === "tiktok") return `https://tnktok.com${parsed.pathname}`;
-    if (post.platform === "instagram") return `https://kkinstagram.com${parsed.pathname}`;
+    if (post.platform === "instagram") return `https://oginstagram.com${parsed.pathname}`;
     if (post.platform === "facebook") return `https://facebed.com${parsed.pathname}${parsed.search}`;
   } catch {
     // fall through
@@ -119,6 +158,7 @@ export function buildReplyPayload(
 ): MessageReplyOptions {
   const meta = PLATFORM_META[post.platform];
   const timestampSuffix = post.createdTimestamp ? ` • <t:${post.createdTimestamp}:R>` : "";
+  const statsFooter = formatStatsFooter(post);
 
   // 1. Proxy fallback path
   if (post.source === "proxy" && post.proxyUrl) {
@@ -154,11 +194,10 @@ export function buildReplyPayload(
       .filter((line): line is string => Boolean(line))
       .join("\n");
 
-    const container = new ContainerBuilder()
-      .setAccentColor(meta.colorInt)
-      .addTextDisplayComponents(new TextDisplayBuilder().setContent(textLines));
+    const container = new ContainerBuilder().setAccentColor(meta.colorInt);
+    appendHeaderSection(container, textLines, post.authorAvatarUrl);
 
-    if (firstVideo.thumbnailUrl) {
+    if (isValidHttpUrl(firstVideo.thumbnailUrl)) {
       container.addMediaGalleryComponents(
         new MediaGalleryBuilder().addItems(
           new MediaGalleryItemBuilder()
@@ -166,6 +205,10 @@ export function buildReplyPayload(
             .setSpoiler(post.spoiler)
         )
       );
+    }
+
+    if (statsFooter) {
+      container.addTextDisplayComponents(new TextDisplayBuilder().setContent(statsFooter));
     }
 
     container.addActionRowComponents(
@@ -184,8 +227,8 @@ export function buildReplyPayload(
     };
   }
 
-  // 3. Video / GIF via Zero-Storage OpenGraph Bridge (direct CDN pointer)
-  if (firstVideo) {
+  // 3. Extensionless CDN video streams -> Zero-Storage OpenGraph Bridge (/v/:id)
+  if (firstVideo && !isDirectGalleryMediaItem(firstVideo)) {
     if (ctx.publicUrl) {
       const title = post.authorName
         ? post.authorHandle
@@ -218,7 +261,6 @@ export function buildReplyPayload(
       };
     }
 
-    // Local dev fallback when PUBLIC_URL is not configured yet
     const proxyUrl = buildFallbackProxyUrl(post);
     const content = post.spoiler
       ? `||${proxyUrl}||\n↳ [${meta.label}](<${post.originalUrl}>)${timestampSuffix}`
@@ -230,8 +272,8 @@ export function buildReplyPayload(
     };
   }
 
-  // 4. Image / Carousel / Community / Text Post via Discord Components V2
-  const images = post.media.filter((m) => m.type === "image").slice(0, 10);
+  // 4. Unified Discord Components V2 Card (Direct .mp4 Video / GIF / Photo / Carousel / Community)
+  const galleryItems = post.media.filter(isDirectGalleryMediaItem).slice(0, 10);
   const textLines = [
     formatAuthorHeader(post),
     post.caption ? truncate(post.caption, 600) : null,
@@ -240,30 +282,25 @@ export function buildReplyPayload(
     .join("\n");
 
   const container = new ContainerBuilder().setAccentColor(meta.colorInt);
+  appendHeaderSection(container, textLines, post.authorAvatarUrl);
 
-  if (post.authorAvatarUrl) {
-    container.addSectionComponents(
-      new SectionBuilder()
-        .addTextDisplayComponents(new TextDisplayBuilder().setContent(textLines))
-        .setThumbnailAccessory(new ThumbnailBuilder().setURL(post.authorAvatarUrl))
-    );
-  } else {
-    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(textLines));
-  }
-
-  if (images.length > 0) {
+  if (galleryItems.length > 0) {
     const gallery = new MediaGalleryBuilder().addItems(
-      ...images.map((img) => {
+      ...galleryItems.map((mediaItem) => {
         const item = new MediaGalleryItemBuilder()
-          .setURL(img.url)
+          .setURL(mediaItem.url)
           .setSpoiler(post.spoiler);
-        if (img.altText) {
-          item.setDescription(truncate(img.altText, 256));
+        if (mediaItem.altText) {
+          item.setDescription(truncate(mediaItem.altText, 256));
         }
         return item;
       })
     );
     container.addMediaGalleryComponents(gallery);
+  }
+
+  if (statsFooter) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(statsFooter));
   }
 
   container.addActionRowComponents(

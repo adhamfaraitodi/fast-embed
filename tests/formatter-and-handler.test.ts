@@ -7,24 +7,74 @@ import { ProxyVerifier } from "../src/utils/proxy-verifier";
 import type { ExtractedPost, FetchLike } from "../src/types";
 
 describe("buildReplyPayload", () => {
-  test("stores video/gif metadata in OgCache and returns clean [↳](https://.../v/:id) masked link when publicUrl is set", () => {
+  test("renders direct .mp4 video/gif via Unified Components V2 with author avatar, caption, inline MediaGallery video, and likes/retweets footer", () => {
     const cache = new OgCache({ max: 10, ttlMs: 60_000 });
     const post: ExtractedPost = {
       platform: "x",
       source: "api",
-      originalUrl: "https://x.com/alice/status/123",
-      canonicalUrl: "https://x.com/alice/status/123",
-      authorName: "Alice",
-      authorHandle: "alice",
-      caption: "Cool clip",
+      originalUrl: "https://x.com/nikulli/status/2130502950808064100",
+      canonicalUrl: "https://x.com/nikulli/status/2130502950808064100",
+      authorName: "Nikulli",
+      authorHandle: "nikulli",
+      authorAvatarUrl: "https://pbs.twimg.com/profile_images/2129/WF6A5_200x200.jpg",
+      caption: "#リリー\nThe video seems sharper now. ✨",
+      likesText: "1.2K",
+      repostsText: "95",
+      createdTimestamp: 1796786460,
+      media: [
+        {
+          type: "video",
+          url: "https://video.twimg.com/amplify_video/1/vid/avc1/1920x1080/clip.mp4?tag=29",
+          thumbnailUrl: "https://pbs.twimg.com/amplify_video_thumb/1/img/thumb.jpg",
+          width: 1920,
+          height: 1080,
+        },
+      ],
+      spoiler: false,
+    };
+
+    const payload = buildReplyPayload(post, {
+      cache,
+      publicUrl: "https://fast-embed.up.railway.app",
+    });
+
+    expect(payload.content).toBeUndefined();
+    expect(payload.flags).toBe(MessageFlags.IsComponentsV2);
+    expect(payload.components).toHaveLength(1);
+    expect(cache.size).toBe(0);
+
+    const json = JSON.stringify(payload.components?.[0]);
+    expect(json).toContain("Nikulli");
+    expect(json).toContain("@nikulli");
+    expect(json).toContain("<t:1796786460:R>");
+    expect(json).toContain("https://pbs.twimg.com/profile_images/2129/WF6A5_200x200.jpg");
+    expect(json).toContain("#リリー\\nThe video seems sharper now. ✨");
+    expect(json).toContain(
+      "https://video.twimg.com/amplify_video/1/vid/avc1/1920x1080/clip.mp4?tag=29"
+    );
+    expect(json).toContain("❤️ 1.2K");
+    expect(json).toContain("🔁 95");
+    expect(payload.allowedMentions).toEqual({ parse: [], repliedUser: false });
+  });
+
+  test("stores extensionless stream video metadata in OgCache and returns [↳](https://.../v/:id) masked link when publicUrl is set", () => {
+    const cache = new OgCache({ max: 10, ttlMs: 60_000 });
+    const post: ExtractedPost = {
+      platform: "tiktok",
+      source: "api",
+      originalUrl: "https://www.tiktok.com/@chef/video/123",
+      canonicalUrl: "https://www.tiktok.com/@chef/video/123",
+      authorName: "Chef",
+      authorHandle: "chef",
+      caption: "Extensionless CDN stream",
+      likesText: "15.4K",
+      repostsText: "820",
       createdTimestamp: 1730000000,
       media: [
         {
-          type: "gif",
-          url: "https://video.twimg.com/tweet_video/clip.mp4",
-          thumbnailUrl: "https://pbs.twimg.com/tweet_video_thumb/thumb.jpg",
-          width: 1280,
-          height: 720,
+          type: "video",
+          url: "https://v16m-default.akamaized.net/abc123/video/tos/useast2a/?mime_type=video_mp4",
+          thumbnailUrl: "https://p16.tiktokcdn.com/thumb.jpg",
         },
       ],
       spoiler: false,
@@ -37,46 +87,41 @@ describe("buildReplyPayload", () => {
 
     expect(cache.size).toBe(1);
     expect(payload.content).toMatch(
-      /^\[↳\]\(https:\/\/fast-embed\.up\.railway\.app\/v\/[A-Za-z0-9]+\) \[X\]\(<https:\/\/x\.com\/alice\/status\/123>\) • <t:1730000000:R>$/
+      /^\[↳\]\(https:\/\/fast-embed\.up\.railway\.app\/v\/[A-Za-z0-9]+\) \[TikTok\]\(<https:\/\/www\.tiktok\.com\/@chef\/video\/123>\) • <t:1730000000:R>$/
     );
     expect(payload.allowedMentions).toEqual({ parse: [], repliedUser: false });
   });
 
-  test("falls back to direct proxy URL for videos when publicUrl is null (local dev)", () => {
+  test("falls back to direct proxy URL for extensionless stream videos when publicUrl is null (local dev)", () => {
     const cache = new OgCache({ max: 10, ttlMs: 60_000 });
-    const xPost: ExtractedPost = {
-      platform: "x",
-      source: "api",
-      originalUrl: "https://x.com/alice/status/123",
-      canonicalUrl: "https://x.com/alice/status/123",
-      media: [{ type: "video", url: "https://video.twimg.com/clip.mp4" }],
-      spoiler: false,
-    };
     const tiktokPost: ExtractedPost = {
       platform: "tiktok",
       source: "api",
       originalUrl: "https://vt.tiktok.com/ZS123/",
       canonicalUrl: "https://www.tiktok.com/@u/video/999",
-      media: [{ type: "video", url: "https://cdn.tiktok/v.mp4" }],
+      media: [
+        {
+          type: "video",
+          url: "https://v16m-default.akamaized.net/stream/?mime_type=video_mp4",
+        },
+      ],
       spoiler: true,
     };
 
-    const xPayload = buildReplyPayload(xPost, { cache, publicUrl: null });
     const tkPayload = buildReplyPayload(tiktokPost, { cache, publicUrl: null });
 
-    expect(xPayload.content).toBe("[↳](https://fixupx.com/alice/status/123) [X](<https://x.com/alice/status/123>)");
     expect(tkPayload.content).toContain("||https://tnktok.com/@u/video/999||");
     expect(cache.size).toBe(0);
   });
 
-  test("wraps spoiler video bridge link in Discord spoiler pipes", () => {
+  test("marks direct .mp4 video item as spoiler inside Components V2 MediaGallery when spoiler=true", () => {
     const cache = new OgCache({ max: 10, ttlMs: 60_000 });
     const post: ExtractedPost = {
-      platform: "tiktok",
+      platform: "x",
       source: "api",
-      originalUrl: "https://www.tiktok.com/@u/video/1",
-      canonicalUrl: "https://www.tiktok.com/@u/video/1",
-      media: [{ type: "video", url: "https://cdn.tiktok/v.mp4" }],
+      originalUrl: "https://x.com/u/status/1",
+      canonicalUrl: "https://x.com/u/status/1",
+      media: [{ type: "video", url: "https://video.twimg.com/v.mp4" }],
       spoiler: true,
     };
 
@@ -85,10 +130,12 @@ describe("buildReplyPayload", () => {
       publicUrl: "https://fast-embed.up.railway.app",
     });
 
-    expect(payload.content).toMatch(/\|\|https:\/\/fast-embed\.up\.railway\.app\/v\/[A-Za-z0-9]+\|\|/);
+    expect(payload.flags).toBe(MessageFlags.IsComponentsV2);
+    const json = JSON.stringify(payload.components?.[0]);
+    expect(json).toContain('"spoiler":true');
   });
 
-  test("renders Components V2 ContainerBuilder + MediaGalleryBuilder for multi-photo posts without content field", () => {
+  test("renders Components V2 ContainerBuilder + MediaGalleryBuilder for multi-photo posts with avatar and stats", () => {
     const cache = new OgCache({ max: 10, ttlMs: 60_000 });
     const post: ExtractedPost = {
       platform: "x",
@@ -97,7 +144,10 @@ describe("buildReplyPayload", () => {
       canonicalUrl: "https://x.com/alice/status/555",
       authorName: "Alice",
       authorHandle: "alice",
+      authorAvatarUrl: "https://pbs.twimg.com/profile_images/1/alice.jpg",
       caption: "Gallery post",
+      likesText: "4.5K",
+      repostsText: "310",
       createdTimestamp: 1730000500,
       media: [
         { type: "image", url: "https://pbs.twimg.com/1.jpg", altText: "One" },
@@ -115,9 +165,12 @@ describe("buildReplyPayload", () => {
     expect(payload.flags).toBe(MessageFlags.IsComponentsV2);
     expect(payload.components).toHaveLength(1);
     const json = JSON.stringify(payload.components?.[0]);
+    expect(json).toContain("https://pbs.twimg.com/profile_images/1/alice.jpg");
     expect(json).toContain("https://pbs.twimg.com/1.jpg");
     expect(json).toContain("https://pbs.twimg.com/2.jpg");
     expect(json).toContain("Gallery post");
+    expect(json).toContain("❤️ 4.5K");
+    expect(json).toContain("🔁 310");
     expect(cache.size).toBe(0);
   });
 
@@ -147,7 +200,7 @@ describe("buildReplyPayload", () => {
     expect(json).toContain("1 hour ago");
   });
 
-  test("renders Smart Size Guard card via Components V2 instead of og:video when video is oversized", () => {
+  test("renders Smart Size Guard card via Components V2 with avatar and stats when video is oversized", () => {
     const cache = new OgCache({ max: 10, ttlMs: 60_000 });
     const post: ExtractedPost = {
       platform: "tiktok",
@@ -155,7 +208,10 @@ describe("buildReplyPayload", () => {
       originalUrl: "https://www.tiktok.com/@big/video/99",
       canonicalUrl: "https://www.tiktok.com/@big/video/99",
       authorName: "BigVid",
+      authorAvatarUrl: "https://p16.tiktokcdn.com/big-avatar.jpg",
       caption: "Huge 4K video",
+      likesText: "99K",
+      repostsText: "4.1K",
       oversizedVideo: true,
       media: [
         {
@@ -179,7 +235,10 @@ describe("buildReplyPayload", () => {
     const json = JSON.stringify(payload.components?.[0]);
     expect(json).toContain("72.0 MB");
     expect(json).toContain("3:05");
+    expect(json).toContain("https://p16.tiktokcdn.com/big-avatar.jpg");
     expect(json).toContain("https://cdn.tiktok/thumb.jpg");
+    expect(json).toContain("❤️ 99K");
+    expect(json).toContain("🔁 4.1K");
   });
 
   test("formats proxy fallback links cleanly including spoilers", () => {
@@ -227,15 +286,15 @@ describe("handleMessageCreate", () => {
     expect(replied).toBe(false);
   });
 
-  test("extracts X link, replies with embed payload, and suppresses original embeds", async () => {
-    const replies: unknown[] = [];
+  test("extracts X video link, replies with Unified Components V2 card (avatar + caption + video + stats), and suppresses original embeds", async () => {
+    const replies: Array<{ flags?: number; components?: unknown[] }> = [];
     let suppressed = false;
 
     const userMsg: MinimalMessage = {
       author: { bot: false },
       content: "keren nih https://x.com/dev/status/42?s=20",
       reply: async (options) => {
-        replies.push(options);
+        replies.push(options as { flags?: number; components?: unknown[] });
       },
       suppressEmbeds: async (flag) => {
         suppressed = flag;
@@ -249,7 +308,13 @@ describe("handleMessageCreate", () => {
           url: "https://x.com/dev/status/42",
           text: "Hello Discord",
           created_timestamp: 1730000000,
-          author: { name: "Dev", screen_name: "dev" },
+          likes: 1200,
+          retweets: 95,
+          author: {
+            name: "Dev",
+            screen_name: "dev",
+            avatar_url: "https://pbs.twimg.com/profile_images/1/dev.jpg",
+          },
           media: {
             videos: [
               {
@@ -274,11 +339,17 @@ describe("handleMessageCreate", () => {
     });
 
     expect(replies).toHaveLength(1);
+    expect(replies[0]?.flags).toBe(MessageFlags.IsComponentsV2);
+    const json = JSON.stringify(replies[0]?.components?.[0]);
+    expect(json).toContain("https://pbs.twimg.com/profile_images/1/dev.jpg");
+    expect(json).toContain("Hello Discord");
+    expect(json).toContain("https://video.twimg.com/v42.mp4");
+    expect(json).toContain("❤️ 1.2K");
+    expect(json).toContain("🔁 95");
     expect(suppressed).toBe(true);
-    expect(cache.size).toBe(1);
   });
 
-  test("routes TikTok short link end-to-end through redirect, TikWM API, OG bridge, and suppressEmbeds", async () => {
+  test("routes TikTok short link with extensionless CDN stream through redirect, TikWM API, OG bridge, and suppressEmbeds", async () => {
     const replies: Array<{ content?: string }> = [];
     let suppressed = false;
 
@@ -306,7 +377,7 @@ describe("handleMessageCreate", () => {
         code: 0,
         data: {
           title: "Funny clip",
-          play: "https://v16m.tiktokcdn.com/funny.mp4",
+          play: "https://v16m-default.akamaized.net/stream/?mime_type=video_mp4",
           cover: "https://p16.tiktokcdn.com/funny.jpg",
           duration: 12,
           size: 3_000_000,
@@ -329,6 +400,71 @@ describe("handleMessageCreate", () => {
     expect(replies[0]?.content).toContain("https://fast-embed.up.railway.app/v/");
     expect(suppressed).toBe(true);
     expect(cache.size).toBe(1);
+  });
+
+  test("routes Instagram /p/ carousel post via Unified Components V2 card end-to-end", async () => {
+    const replies: Array<{ flags?: number; components?: unknown[] }> = [];
+    let suppressed = false;
+
+    const userMsg: MinimalMessage = {
+      author: { bot: false },
+      content:
+        "lihat post ini https://www.instagram.com/p/DgsJkWXHUew/?utm_source=ig_web_copy_link&lqvp=NTc4MTIwNjQ2YQ==",
+      reply: async (options) => {
+        replies.push(options as { flags?: number; components?: unknown[] });
+      },
+      suppressEmbeds: async (flag) => {
+        suppressed = flag;
+      },
+    };
+
+    const polaris = {
+      xig_polaris_media: {
+        if_not_gated_logged_out: {
+          code: "DgsJkWXHUew",
+          media_type: 8,
+          taken_at: 1796737770,
+          like_count: 3349,
+          user: {
+            username: "maretacodes",
+            full_name: "Mareta Ayu Handanari",
+            profile_pic_url: "https://scontent.cdninstagram.com/v/avatar.jpg",
+          },
+          caption: { text: "I was scared masuk jurusan IT" },
+          carousel_media: [
+            { image_versions2: { candidates: [{ url: "https://scontent.cdninstagram.com/v/1.jpg" }] } },
+            { image_versions2: { candidates: [{ url: "https://scontent.cdninstagram.com/v/2.jpg" }] } },
+          ],
+        },
+      },
+    };
+
+    const mockFetch: FetchLike = async () =>
+      new Response(`<script type="application/json">${JSON.stringify(polaris)}</script>`, {
+        status: 200,
+      });
+
+    const cache = new OgCache({ max: 10, ttlMs: 60_000 });
+    await handleMessageCreate(userMsg, {
+      cache,
+      publicUrl: "https://fast-embed.up.railway.app",
+      fetchImpl: mockFetch,
+      fetchTimeoutMs: 1000,
+      maxVideoSizeBytes: 50 * 1024 * 1024,
+      proxyVerifier: new ProxyVerifier({ fetchImpl: mockFetch }),
+    });
+
+    expect(replies).toHaveLength(1);
+    expect(replies[0]?.flags).toBe(MessageFlags.IsComponentsV2);
+    const json = JSON.stringify(replies[0]?.components?.[0]);
+    expect(json).toContain("Mareta Ayu Handanari");
+    expect(json).toContain("@maretacodes");
+    expect(json).toContain("https://scontent.cdninstagram.com/v/avatar.jpg");
+    expect(json).toContain("https://scontent.cdninstagram.com/v/1.jpg");
+    expect(json).toContain("https://scontent.cdninstagram.com/v/2.jpg");
+    expect(json).toContain("❤️ 3.3K");
+    expect(json).toContain("Open on Instagram");
+    expect(suppressed).toBe(true);
   });
 
   test("routes YouTube Community, Instagram, and Facebook links in a single message end-to-end", async () => {
@@ -363,7 +499,7 @@ describe("handleMessageCreate", () => {
           status: 200,
         });
       }
-      if (url.startsWith("https://kkinstagram.com/") || url.startsWith("https://facebed.com/")) {
+      if (url.startsWith("https://oginstagram.com/") || url.startsWith("https://facebed.com/")) {
         return new Response(`<meta property="og:video" content="https://cdn.meta/v.mp4">`, {
           status: 200,
         });
@@ -383,7 +519,7 @@ describe("handleMessageCreate", () => {
 
     expect(replies).toHaveLength(3);
     expect(replies[0]?.flags).toBe(MessageFlags.IsComponentsV2);
-    expect(replies[1]?.content).toContain("https://kkinstagram.com/reel/IGReel1/");
+    expect(replies[1]?.content).toContain("https://oginstagram.com/reel/IGReel1/");
     expect(replies[2]?.content).toContain("https://facebed.com/reel/987654321/");
     expect(suppressed).toBe(true);
   });

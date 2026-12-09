@@ -38,6 +38,7 @@ export interface ExtractedPost {
   authorAvatarUrl?: string;
   caption?: string;
   likesText?: string;
+  repostsText?: string;
   publishedText?: string;
   createdTimestamp?: number;
   media: MediaItem[];

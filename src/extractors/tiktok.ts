@@ -1,4 +1,5 @@
 import type { DetectedLink, ExtractedPost, FetchLike, MediaItem } from "../types";
+import { formatCompactCount } from "../utils/format";
 import type { ProxyVerifier } from "../utils/proxy-verifier";
 import { resolveRedirectUrl } from "../utils/redirect";
 import type { YtDlpExtractor } from "../utils/ytdlp-fallback";
@@ -13,10 +14,13 @@ interface TikWmResponse {
     duration?: number;
     size?: number;
     create_time?: number;
+    digg_count?: number;
+    share_count?: number;
     images?: string[];
     author?: {
       nickname?: string;
       unique_id?: string;
+      avatar?: string;
     };
   };
 }
@@ -103,6 +107,10 @@ export async function extractTikTokPost(
   const data = apiRes?.data;
 
   if (data) {
+    const likesText = formatCompactCount(data.digg_count);
+    const repostsText = formatCompactCount(data.share_count);
+    const authorAvatarUrl = data.author?.avatar;
+
     const images = Array.isArray(data.images)
       ? data.images.filter((u): u is string => typeof u === "string" && u.startsWith("http"))
       : [];
@@ -119,7 +127,10 @@ export async function extractTikTokPost(
         canonicalUrl,
         authorName: data.author?.nickname,
         authorHandle: data.author?.unique_id,
+        authorAvatarUrl,
         caption: data.title?.trim() || undefined,
+        likesText,
+        repostsText,
         createdTimestamp: data.create_time,
         media,
         spoiler: link.spoiler,
@@ -138,7 +149,10 @@ export async function extractTikTokPost(
         canonicalUrl,
         authorName: data.author?.nickname,
         authorHandle: data.author?.unique_id,
+        authorAvatarUrl,
         caption: data.title?.trim() || undefined,
+        likesText,
+        repostsText,
         createdTimestamp: data.create_time,
         media: [
           {

@@ -1,8 +1,8 @@
 # Development Progress — fast-embed
 
 ## Architecture Decisions
-- **Strategy:** Fast-First Hybrid (Approach #1) — lightweight JSON API / verified embed proxy first → metadata-only `yt-dlp --dump-json --no-download` & `gallery-dl --dump-json` safety net (protected by Circuit Breaker).
-- **Zero-Storage Guarantee:** Server Railway **tidak pernah** mengunduh, menyimpan, atau mengolah (transcode/ffmpeg) file media. Semua video disajikan melalui *Direct CDN Pointer* OpenGraph HTML (`/v/:id`) dan gambar melalui Discord Components V2 (`MediaGalleryBuilder`).
+- **Strategy:** Fast-First Hybrid (Approach #1) — lightweight JSON API / native SSR HTML / verified embed proxy first → metadata-only `yt-dlp --dump-json --no-download` & `gallery-dl --dump-json` safety net (protected by Circuit Breaker).
+- **Zero-Storage Guarantee:** Server Railway **tidak pernah** mengunduh, menyimpan, atau mengolah (transcode/ffmpeg) file media. Media disajikan langsung dari CDN sumber via **Unified Discord Components V2** (`ContainerBuilder` + `SectionBuilder` Avatar + `MediaGalleryBuilder` foto & direct `.mp4` video) dengan fallback *Direct CDN Pointer* OpenGraph HTML (`/v/:id`) untuk stream tanpa ekstensi file langsung.
 
 ---
 
@@ -27,7 +27,7 @@
   - Render via **Components V2** (`ContainerBuilder` + `SectionBuilder` dengan thumbnail avatar + `MediaGalleryBuilder`).
 - [x] Bangun **Instagram** (`src/extractors/instagram.ts`) & **Facebook** (`src/extractors/facebook.ts`) extractors:
   - Shared lightweight redirect resolver (`src/utils/redirect.ts`) untuk `/share/` & `fb.watch`.
-  - Fast path verified embed proxy (`kkinstagram.com`, `vxinstagram.com`, `ddinstagram.com`, `facebed.com`, `fxfb.com`).
+  - Fast path verified embed proxy (`oginstagram.com`, `eeinstagram.com`, `zzinstagram.com`, `facebed.com`, `fxfb.com`).
   - Safety net metadata-only `yt-dlp --dump-json --no-download` & `gallery-dl --dump-json --range 1-10` (`src/utils/gallerydl-fallback.ts`).
 - [x] Tambah `gallery-dl` ke `Dockerfile` (tetap **tanpa `ffmpeg`**).
 - [x] Bangun **Cookies Loader Base64** (`src/utils/cookies.ts`) dari `META_COOKIES_BASE64` ke temp file saat startup untuk menembus login wall Meta pada fallback CLI.
@@ -37,17 +37,45 @@
 
 ---
 
-## Sprint 3: Live Deployment, Verification & X Video/GIF Hotfix — 🔄 In Progress
+## Sprint 3: Live Deployment, Verification & X Video/GIF Hotfix — ✅ Completed
 - [x] Push ke GitHub (`main`) dan pastikan workflow `.github/workflows/test.yml` berjalan.
 - [x] Deploy ke Railway (`fast-embed-production.up.railway.app`) + verifikasi endpoint `GET /health` (`200 OK`) dan `GET /v/:id` (`200 OK`).
 - [x] Uji coba live post **X (Photo / Multi-Image)** di Discord — **berhasil** tampil via Discord Components V2 (`MediaGalleryBuilder`).
-- [x] **Investigasi & Perbaikan Bug Live X Video / GIF (Hotfix Sprint 3):**
-  - **Root Cause 1 (`PUBLIC_URL` tanpa skema `https://` di Railway):** Domain hasil copy dari dashboard Railway / `RAILWAY_PUBLIC_DOMAIN` tidak menyertakan `https://` (`fast-embed-production.up.railway.app`), sehingga bot mengirim `[ ](fast-embed-production.up.railway.app/v/:id)` yang ditolak parser Markdown Discord dan tampil sebagai teks mentah (sementara foto tetap jalan karena Components V2 tidak memakai `PUBLIC_URL`).
-    - *Fix (`src/config.ts`):* Otomatis menambahkan `https://` jika `PUBLIC_URL` diisi tanpa skema protokol, serta otomatis fallback ke `RAILWAY_PUBLIC_DOMAIN` bawaan Railway jika `PUBLIC_URL` kosong.
-  - **Root Cause 2 (Format Masked Link `[ ](url)↳` rentan gagal parse):** Label spasi kosong `[ ]` yang menempel langsung dengan karakter `↳` tanpa spasi pemisah setelah `)` rentan gagal di-parse/unfurl lintas klien Discord.
-    - *Fix (`src/bot/formatter.ts`):* Mengubah format reply video/GIF & proxy menjadi `[↳](https://.../v/:id) [X](<https://x.com/...>) • <t:...:R>` yang valid 100% di CommonMark/Discord dan langsung memicu auto-unfurl pada `/v/:id`.
-  - **Root Cause 3 (Kelengkapan Meta Tag Video/GIF Player untuk `Discordbot/2.0`):** `twitter:card="player"` sebelumnya belum disertai tag stream pendamping (`twitter:player:stream`, `og:video:url`, `twitter:image`).
-    - *Fix (`src/utils/html.ts`):* Menambahkan `og:video:url`, `twitter:player:stream`, `twitter:player:stream:content_type`, `twitter:player:width/height`, dan `twitter:image` agar inline HTML5 player Discord memutar video & GIF MP4 secara konsisten.
-  - **Root Cause 4 (Seleksi Varian MP4 X & Verifikasi Proxy `fixupx.com`):** Menjamin `src/extractors/x.ts` selalu memilih stream direct `.mp4` bitrate tertinggi (bukan `.m3u8` HLS) termasuk untuk `gif`/`animated_gif` pada `media.all`, serta memperbarui `src/utils/proxy-verifier.ts` agar mengenali format embed ActivityPub (`application/activity+json`) terbaru dari `fixupx.com`.
-- [x] Verifikasi regresi setelah hotfix: `bun run typecheck` (0 errors) & `bun run test:coverage` (**78/78 tests passed, 90.01% func / 92.42% line coverage**).
-- [ ] Redeploy commit hotfix ke Railway & uji ulang post X (Video & GIF), TikTok, YouTube Community, Instagram, dan Facebook di server Discord.
+- [x] **Perbaikan Bug Live X Video / GIF (Hotfix Sprint 3):**
+  - Normalisasi `PUBLIC_URL` tanpa skema `https://` + auto-fallback `RAILWAY_PUBLIC_DOMAIN` (`src/config.ts`).
+  - Perbaikan sintaks masked link stabil `[↳](url)` (`src/bot/formatter.ts`).
+  - Kelengkapan meta tag stream video/GIF (`twitter:player:stream`, `og:video:url`, `twitter:image`) di `src/utils/html.ts`.
+  - Seleksi varian direct `.mp4` X & dukungan verifikasi ActivityPub `fixupx.com` (`src/extractors/x.ts`, `src/utils/proxy-verifier.ts`).
+- [x] Tambahkan **Static Performance Benchmark** (`tests/static-benchmark.test.ts` & `bun run test:bench`).
+- [x] Verifikasi live di Discord — video X terbukti berputar lancar di server Railway.
+
+---
+
+## Sprint 4: Unified Components V2 UI Polish (Caption, Avatar & Likes/Retweets) — ✅ Completed
+- [x] **Compact Engagement Formatter** (`src/utils/format.ts`):
+  - Helper `formatCompactCount()` mengubah angka ribuan/jutaan menjadi format ringkas (`95` → `95`, `1223` → `1.2K`, `2450000` → `2.5M`).
+- [x] **Ekstraksi Foto Profil, Caption & Likes/Retweets (`src/extractors/x.ts`, `src/extractors/tiktok.ts`, `src/types.ts`):**
+  - Menambahkan field `repostsText` pada `ExtractedPost` serta mengambil `author.avatar_url`, `likes`, dan `retweets` dari JSON API X (serta `author.avatar`, `digg_count`, dan `share_count` pada TikTok).
+- [x] **Unified Discord Components V2 Card untuk Foto & Video/GIF Direct `.mp4` (`src/bot/formatter.ts`):**
+  - Mengatasi keterbatasan `og:video` klasik Discord (yang menyembunyikan `og:description` dan tidak punya slot avatar) dengan merender foto maupun direct `.mp4` video/GIF langsung di dalam satu kartu **Components V2** seragam:
+    1. Header author + timestamp `<t:UNIX:R>` + **caption post lengkap** dengan **foto profil author** (`SectionBuilder` + `ThumbnailBuilder`).
+    2. Inline video/photo player via `MediaGalleryBuilder` (mendukung single video, multi-foto, maupun tweet campuran video+foto hingga 10 item + spoiler).
+    3. Baris statistik ringkas `-# ❤️ <likes>  •  🔁 <retweets>` di bawah media + tombol `Open on X`.
+  - Tetap mempertahankan `/v/:id` OG Bridge otomatis untuk stream video CDN yang tidak memiliki ekstensi `.mp4`/`.mov`/`.webm` langsung pada path URL.
+- [x] **Smart 4K → 1080p Byte-Budget Selection untuk Discord `MediaGallery` (`src/extractors/x.ts`):**
+  - Menghitung estimasi ukuran file `(bitrate * duration) / 8` tanpa request tambahan agar video 4K X yang mendekati batas 50 MB / timeout 10 detik proxy `MediaGallery` Discord otomatis memilih varian Full HD `1080p` yang tajam dan instan dimuat.
+- [x] Verifikasi penuh: `bun run typecheck` (0 errors) & `bun run test:coverage` (**86/86 tests passed, 92.75% line coverage**).
+
+---
+
+## Sprint 5: Native Instagram `/p/` & Carousel Support (Zero-Cookies Unified Components V2) — ✅ Completed
+- [x] **Investigasi Kegagalan Instagram `/p/<shortcode>/` (`?utm_source=ig_web_copy_link&lqvp=...`):**
+  - Ketiga domain proxy lama (`kkinstagram.com`, `vxinstagram.com`, `ddinstagram.com`) sudah mati/404/timeout, sementara fallback `gallery-dl`/`yt-dlp` tanpa `META_COOKIES_BASE64` tertahan login wall Instagram.
+- [x] **Tier 1A — Native Instagram Polaris SSR JSON Extractor (`parseInstagramPolarisHtml` di `src/extractors/instagram.ts`):**
+  - Mengambil JSON SSR `xig_polaris_media.if_not_gated_logged_out` langsung dari `https://www.instagram.com/p/<shortcode>/` (maupun `/reel/<shortcode>/`) tanpa cookies dan tanpa proxy pihak ketiga.
+  - Mengekstrak **multi-slide photo/video carousel** (`carousel_media` hingga 10 slide), single photo (`image_versions2`), direct `.mp4` video/reel (`video_versions`), nama lengkap & `@username`, **foto profil author** (`profile_pic_url`), **caption penuh**, **jumlah likes** (`❤️ 3.4K`), dan timestamp `<t:UNIX:R>` langsung ke **Unified Discord Components V2 Card**.
+- [x] **Tier 1B — Fallback Widget `/p/<shortcode>/embed/captioned/?_fb_noscript=1` (`parseInstagramEmbedNoscriptHtml`):**
+  - Bila halaman utama terkena login gate pada IP datacenter untuk post `/p/`, bot otomatis mem-parsing endpoint widget embed publik Instagram (foto `1080p` `EmbeddedMediaImage`, avatar, `@username`, caption multi-baris, dan jumlah likes `SocialProof`).
+- [x] **Tier 2 — Pembaruan Proxy Open-Source Aktif (`oginstagram.com`, `eeinstagram.com`, `zzinstagram.com`):**
+  - Mengganti daftar proxy lama yang mati (`kkinstagram`/`vxinstagram`/`ddinstagram`) ke `oginstagram.com` dkk. di `src/extractors/instagram.ts`, `src/bot/formatter.ts`, dan `IGNORED_HOSTS` di `src/utils/url-router.ts`.
+- [x] Verifikasi penuh + uji live terhadap `https://www.instagram.com/p/DgsJkWXHUew/?utm_source=ig_web_copy_link&lqvp=NTc4MTIwNjQ2YQ==`: `bun run typecheck` (0 errors) & `bun run test:coverage` (**90/90 tests passed, 370 assertions, 89.44% func / 93.04% line coverage**).

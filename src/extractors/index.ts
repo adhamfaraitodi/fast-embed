@@ -32,6 +32,7 @@ export async function extractPost(
       return extractXPost(link, {
         fetchImpl: deps.fetchImpl,
         timeoutMs: deps.fetchTimeoutMs,
+        maxVideoSizeBytes: deps.maxVideoSizeBytes,
         proxyVerifier: deps.proxyVerifier,
         ytdlp: deps.ytdlp,
       });
@@ -51,7 +52,7 @@ export async function extractPost(
     case "instagram":
       return extractInstagramPost(link, {
         fetchImpl: deps.fetchImpl,
-        timeoutMs: deps.fetchTimeoutMs,
+        timeoutMs: Math.max(deps.fetchTimeoutMs, 4000),
         proxyVerifier: deps.proxyVerifier,
         ytdlp: deps.ytdlp,
         gallerydl: deps.gallerydl,

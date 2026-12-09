@@ -88,41 +88,47 @@ describe("Static Performance Benchmark (Zero-Network Hot Paths)", () => {
     themeColor: "#1DA1F2",
   };
 
-  const sampleVideoPost: ExtractedPost = {
-    platform: "x",
+  const sampleStreamVideoPost: ExtractedPost = {
+    platform: "tiktok",
     source: "api",
-    originalUrl: "https://x.com/BuildByAman/status/2130453337824989443",
-    canonicalUrl: "https://x.com/BuildByAman/status/2130453337824989443",
-    authorName: "Aman",
-    authorHandle: "BuildByAman",
-    caption: "Fast zero-storage video embed",
+    originalUrl: "https://www.tiktok.com/@chef/video/7355555555555555555",
+    canonicalUrl: "https://www.tiktok.com/@chef/video/7355555555555555555",
+    authorName: "Chef",
+    authorHandle: "chef",
+    caption: "Fast zero-storage OG bridge stream",
     createdTimestamp: 1796774632,
     media: [
       {
         type: "video",
-        url: sampleOgEntry.videoUrl!,
-        thumbnailUrl: sampleOgEntry.imageUrl,
+        url: "https://v16m-default.akamaized.net/stream/?mime_type=video_mp4",
+        thumbnailUrl: "https://p16.tiktokcdn.com/cover.jpg",
         width: 720,
-        height: 1114,
+        height: 1280,
       },
     ],
     spoiler: false,
   };
 
-  const sampleGalleryPost: ExtractedPost = {
+  const sampleUnifiedPost: ExtractedPost = {
     platform: "x",
     source: "api",
-    originalUrl: "https://x.com/alice/status/189900112233",
-    canonicalUrl: "https://x.com/alice/status/189900112233",
-    authorName: "Alice",
-    authorHandle: "alice",
-    caption: "4-photo Components V2 MediaGallery benchmark",
-    createdTimestamp: 1796774632,
+    originalUrl: "https://x.com/nikulli/status/2130502950808064100",
+    canonicalUrl: "https://x.com/nikulli/status/2130502950808064100",
+    authorName: "Nikulli",
+    authorHandle: "nikulli",
+    authorAvatarUrl: "https://pbs.twimg.com/profile_images/2129/WF6A5_200x200.jpg",
+    caption: "#リリー\nThe video seems sharper now. ✨",
+    likesText: "1.2K",
+    repostsText: "95",
+    createdTimestamp: 1796786460,
     media: [
-      { type: "image", url: "https://pbs.twimg.com/media/1.jpg", altText: "Slide 1" },
-      { type: "image", url: "https://pbs.twimg.com/media/2.jpg", altText: "Slide 2" },
-      { type: "image", url: "https://pbs.twimg.com/media/3.jpg" },
-      { type: "image", url: "https://pbs.twimg.com/media/4.jpg" },
+      {
+        type: "video",
+        url: sampleOgEntry.videoUrl!,
+        thumbnailUrl: sampleOgEntry.imageUrl,
+        width: 1920,
+        height: 1080,
+      },
     ],
     spoiler: false,
   };
@@ -194,11 +200,11 @@ describe("Static Performance Benchmark (Zero-Network Hot Paths)", () => {
       })
     );
 
-    // 5. Formatter: Video OG Bridge Payload
+    // 5. Formatter: OG Bridge Stream Payload
     const fmtCache = new OgCache({ max: 1_000, ttlMs: 14_400_000 });
     results.push(
-      measureSync("Formatter: buildReplyPayload (Video/GIF OG Bridge)", 5_000, () => {
-        const payload = buildReplyPayload(sampleVideoPost, {
+      measureSync("Formatter: buildReplyPayload (Video OG Bridge)", 5_000, () => {
+        const payload = buildReplyPayload(sampleStreamVideoPost, {
           cache: fmtCache,
           publicUrl: "https://fast-embed-production.up.railway.app",
         });
@@ -206,10 +212,10 @@ describe("Static Performance Benchmark (Zero-Network Hot Paths)", () => {
       })
     );
 
-    // 6. Formatter: Components V2 Multi-Image Gallery Payload
+    // 6. Formatter: Unified Components V2 Card (Avatar + Caption + Video/Media + Stats)
     results.push(
-      measureSync("Formatter: buildReplyPayload (Components V2 4x Photo)", 5_000, () => {
-        const payload = buildReplyPayload(sampleGalleryPost, {
+      measureSync("Formatter: buildReplyPayload (Unified Components V2)", 5_000, () => {
+        const payload = buildReplyPayload(sampleUnifiedPost, {
           cache: fmtCache,
           publicUrl: "https://fast-embed-production.up.railway.app",
         });
@@ -221,17 +227,23 @@ describe("Static Performance Benchmark (Zero-Network Hot Paths)", () => {
     const staticPayloadJson = JSON.stringify({
       code: 200,
       tweet: {
-        url: "https://x.com/BuildByAman/status/2130453337824989443",
-        text: "Static E2E benchmark",
-        created_timestamp: 1796774632,
-        author: { name: "Aman", screen_name: "BuildByAman" },
+        url: "https://x.com/nikulli/status/2130502950808064100",
+        text: "#リリー\nThe video seems sharper now. ✨",
+        created_timestamp: 1796786460,
+        likes: 1223,
+        retweets: 95,
+        author: {
+          name: "Nikulli",
+          screen_name: "nikulli",
+          avatar_url: "https://pbs.twimg.com/profile_images/2129/WF6A5_200x200.jpg",
+        },
         media: {
           videos: [
             {
               url: sampleOgEntry.videoUrl,
               thumbnail_url: sampleOgEntry.imageUrl,
-              width: 720,
-              height: 1114,
+              width: 1920,
+              height: 1080,
               type: "video",
             },
           ],
@@ -247,13 +259,13 @@ describe("Static Performance Benchmark (Zero-Network Hot Paths)", () => {
     const e2eVerifier = new ProxyVerifier({ fetchImpl: staticFetch, timeoutMs: 500 });
     const dummyMessage: MinimalMessage = {
       author: { bot: false },
-      content: "watch https://x.com/BuildByAman/status/2130453337824989443?s=20",
+      content: "watch https://x.com/nikulli/status/2130502950808064100?s=20",
       reply: async () => undefined,
       suppressEmbeds: async () => undefined,
     };
 
     results.push(
-      await measureAsync("E2E Pipeline: handleMessageCreate (static X video)", 1_000, async () => {
+      await measureAsync("E2E Pipeline: handleMessageCreate (Unified X video)", 1_000, async () => {
         await handleMessageCreate(dummyMessage, {
           cache: e2eCache,
           publicUrl: "https://fast-embed-production.up.railway.app",
@@ -299,10 +311,8 @@ describe("Static Performance Benchmark (Zero-Network Hot Paths)", () => {
     // Assertions: ensure zero-storage HTML stays tiny (< 2.5 KB) & hot paths stay fast
     expect(renderedBytes).toBeLessThan(2_560);
     for (const r of results.slice(0, 6)) {
-      // CPU-only hot paths must average well under 1,000 µs (1 ms) even on slow CI runners
       expect(r.avgUs).toBeLessThan(1_000);
     }
-    // Async E2E + HTTP loopback must average well under 15,000 µs (15 ms)
     expect(results[6]!.avgUs).toBeLessThan(15_000);
     expect(results[7]!.avgUs).toBeLessThan(15_000);
   });
