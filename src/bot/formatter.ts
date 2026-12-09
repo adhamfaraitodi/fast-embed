@@ -124,7 +124,7 @@ export function buildReplyPayload(
   if (post.source === "proxy" && post.proxyUrl) {
     const content = post.spoiler
       ? `||${post.proxyUrl}||\n↳ [${meta.label}](<${post.originalUrl}>)`
-      : `[ ](${post.proxyUrl})↳ [${meta.label}](<${post.originalUrl}>)`;
+      : `[↳](${post.proxyUrl}) [${meta.label}](<${post.originalUrl}>)`;
 
     return {
       content,
@@ -210,7 +210,7 @@ export function buildReplyPayload(
       const bridgeUrl = `${ctx.publicUrl}/v/${shortId}`;
       const content = post.spoiler
         ? `||${bridgeUrl}||\n↳ [${meta.label}](<${post.originalUrl}>)${timestampSuffix}`
-        : `[ ](${bridgeUrl})↳ [${meta.label}](<${post.originalUrl}>)${timestampSuffix}`;
+        : `[↳](${bridgeUrl}) [${meta.label}](<${post.originalUrl}>)${timestampSuffix}`;
 
       return {
         content,
@@ -222,7 +222,7 @@ export function buildReplyPayload(
     const proxyUrl = buildFallbackProxyUrl(post);
     const content = post.spoiler
       ? `||${proxyUrl}||\n↳ [${meta.label}](<${post.originalUrl}>)${timestampSuffix}`
-      : `[ ](${proxyUrl})↳ [${meta.label}](<${post.originalUrl}>)${timestampSuffix}`;
+      : `[↳](${proxyUrl}) [${meta.label}](<${post.originalUrl}>)${timestampSuffix}`;
 
     return {
       content,

@@ -37,7 +37,17 @@
 
 ---
 
-## Sprint 3: Live Deployment & Verification — ⏳ Next (Manual User Steps)
-- [ ] Push ke GitHub (`main`) dan pastikan workflow `.github/workflows/test.yml` hijau.
-- [ ] Deploy ke Railway + aktifkan **Generate Domain** + set `DISCORD_TOKEN` & `PUBLIC_URL`.
-- [ ] Uji coba end-to-end di server Discord pribadi (X, TikTok, YouTube Community, IG, FB, izin channel, & pantau RAM Railway).
+## Sprint 3: Live Deployment, Verification & X Video/GIF Hotfix — 🔄 In Progress
+- [x] Push ke GitHub (`main`) dan pastikan workflow `.github/workflows/test.yml` berjalan.
+- [x] Deploy ke Railway (`fast-embed-production.up.railway.app`) + verifikasi endpoint `GET /health` (`200 OK`) dan `GET /v/:id` (`200 OK`).
+- [x] Uji coba live post **X (Photo / Multi-Image)** di Discord — **berhasil** tampil via Discord Components V2 (`MediaGalleryBuilder`).
+- [x] **Investigasi & Perbaikan Bug Live X Video / GIF (Hotfix Sprint 3):**
+  - **Root Cause 1 (`PUBLIC_URL` tanpa skema `https://` di Railway):** Domain hasil copy dari dashboard Railway / `RAILWAY_PUBLIC_DOMAIN` tidak menyertakan `https://` (`fast-embed-production.up.railway.app`), sehingga bot mengirim `[ ](fast-embed-production.up.railway.app/v/:id)` yang ditolak parser Markdown Discord dan tampil sebagai teks mentah (sementara foto tetap jalan karena Components V2 tidak memakai `PUBLIC_URL`).
+    - *Fix (`src/config.ts`):* Otomatis menambahkan `https://` jika `PUBLIC_URL` diisi tanpa skema protokol, serta otomatis fallback ke `RAILWAY_PUBLIC_DOMAIN` bawaan Railway jika `PUBLIC_URL` kosong.
+  - **Root Cause 2 (Format Masked Link `[ ](url)↳` rentan gagal parse):** Label spasi kosong `[ ]` yang menempel langsung dengan karakter `↳` tanpa spasi pemisah setelah `)` rentan gagal di-parse/unfurl lintas klien Discord.
+    - *Fix (`src/bot/formatter.ts`):* Mengubah format reply video/GIF & proxy menjadi `[↳](https://.../v/:id) [X](<https://x.com/...>) • <t:...:R>` yang valid 100% di CommonMark/Discord dan langsung memicu auto-unfurl pada `/v/:id`.
+  - **Root Cause 3 (Kelengkapan Meta Tag Video/GIF Player untuk `Discordbot/2.0`):** `twitter:card="player"` sebelumnya belum disertai tag stream pendamping (`twitter:player:stream`, `og:video:url`, `twitter:image`).
+    - *Fix (`src/utils/html.ts`):* Menambahkan `og:video:url`, `twitter:player:stream`, `twitter:player:stream:content_type`, `twitter:player:width/height`, dan `twitter:image` agar inline HTML5 player Discord memutar video & GIF MP4 secara konsisten.
+  - **Root Cause 4 (Seleksi Varian MP4 X & Verifikasi Proxy `fixupx.com`):** Menjamin `src/extractors/x.ts` selalu memilih stream direct `.mp4` bitrate tertinggi (bukan `.m3u8` HLS) termasuk untuk `gif`/`animated_gif` pada `media.all`, serta memperbarui `src/utils/proxy-verifier.ts` agar mengenali format embed ActivityPub (`application/activity+json`) terbaru dari `fixupx.com`.
+- [x] Verifikasi regresi setelah hotfix: `bun run typecheck` (0 errors) & `bun run test:coverage` (**78/78 tests passed, 90.01% func / 92.42% line coverage**).
+- [ ] Redeploy commit hotfix ke Railway & uji ulang post X (Video & GIF), TikTok, YouTube Community, Instagram, dan Facebook di server Discord.

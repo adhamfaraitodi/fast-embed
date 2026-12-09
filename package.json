@@ -8,6 +8,7 @@
     "start": "bun src/index.ts",
     "typecheck": "bunx tsc --noEmit",
     "test": "bun test",
+    "test:bench": "bun test tests/static-benchmark.test.ts",
     "test:coverage": "bun test --coverage"
   },
   "dependencies": {

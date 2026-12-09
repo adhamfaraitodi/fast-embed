@@ -24,6 +24,34 @@ describe("loadConfig", () => {
     expect(cfg.circuitBreakerCooldownMs).toBe(15 * 60 * 1000);
   });
 
+  test("prepends https:// when PUBLIC_URL is set as a bare Railway domain without scheme", () => {
+    const cfg = loadConfig({
+      DISCORD_TOKEN: "tok",
+      PUBLIC_URL: "fast-embed-production.up.railway.app/",
+    });
+
+    expect(cfg.publicUrl).toBe("https://fast-embed-production.up.railway.app");
+  });
+
+  test("falls back to RAILWAY_PUBLIC_DOMAIN with https:// when PUBLIC_URL is empty", () => {
+    const cfg = loadConfig({
+      DISCORD_TOKEN: "tok",
+      PUBLIC_URL: "   ",
+      RAILWAY_PUBLIC_DOMAIN: "fast-embed-production.up.railway.app",
+    });
+
+    expect(cfg.publicUrl).toBe("https://fast-embed-production.up.railway.app");
+  });
+
+  test("returns null for malformed PUBLIC_URL values", () => {
+    const cfg = loadConfig({
+      DISCORD_TOKEN: "tok",
+      PUBLIC_URL: "http://[invalid-host",
+    });
+
+    expect(cfg.publicUrl).toBeNull();
+  });
+
   test("allows empty PUBLIC_URL as null and ignores invalid numbers safely", () => {
     const cfg = loadConfig({
       DISCORD_TOKEN: "tok",

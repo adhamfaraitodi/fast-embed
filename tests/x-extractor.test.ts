@@ -98,6 +98,59 @@ describe("extractXPost", () => {
     });
   });
 
+  test("selects highest-bitrate direct MP4 variant when primary X video URL is m3u8 and supports animated_gif in media.all", async () => {
+    const mockFetch: FetchLike = async () =>
+      Response.json({
+        code: 200,
+        tweet: {
+          url: "https://x.com/alice/status/189900112233",
+          text: "HLS + GIF fallback",
+          author: { name: "Alice", screen_name: "alice" },
+          media: {
+            all: [
+              {
+                url: "https://video.twimg.com/amplify_video/1/pl/master.m3u8?tag=29",
+                thumbnail_url: "https://pbs.twimg.com/thumb.jpg",
+                width: 720,
+                height: 1114,
+                type: "animated_gif",
+                variants: [
+                  {
+                    url: "https://video.twimg.com/amplify_video/1/pl/master.m3u8?tag=29",
+                    bitrate: 0,
+                    content_type: "application/x-mpegURL",
+                  },
+                  {
+                    url: "https://video.twimg.com/amplify_video/1/vid/avc1/320x494/low.mp4?tag=29",
+                    bitrate: 632000,
+                    content_type: "video/mp4",
+                  },
+                  {
+                    url: "https://video.twimg.com/amplify_video/1/vid/avc1/720x1114/high.mp4?tag=29",
+                    bitrate: 2176000,
+                    content_type: "video/mp4",
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      });
+
+    const post = await extractXPost(sampleXLink, {
+      fetchImpl: mockFetch,
+      timeoutMs: 1000,
+      proxyVerifier: new ProxyVerifier({ fetchImpl: mockFetch }),
+    });
+
+    expect(post?.media).toHaveLength(1);
+    expect(post?.media[0]).toMatchObject({
+      type: "gif",
+      url: "https://video.twimg.com/amplify_video/1/vid/avc1/720x1114/high.mp4?tag=29",
+      thumbnailUrl: "https://pbs.twimg.com/thumb.jpg",
+    });
+  });
+
   test("falls back to verified fixupx/vxtwitter proxy when JSON API fails", async () => {
     const mockFetch: FetchLike = async (input) => {
       const url = String(input);

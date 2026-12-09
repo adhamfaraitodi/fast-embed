@@ -23,19 +23,27 @@ export function renderOgHtml(entry: OgCacheEntry): string {
   ];
 
   if (entry.imageUrl) {
-    metaTags.push(`<meta property="og:image" content="${escapeHtml(entry.imageUrl)}">`);
+    const safeImage = escapeHtml(entry.imageUrl);
+    metaTags.push(`<meta property="og:image" content="${safeImage}">`);
+    metaTags.push(`<meta name="twitter:image" content="${safeImage}">`);
   }
 
   if (entry.videoUrl) {
     const safeVideo = escapeHtml(entry.videoUrl);
+    const safeVideoType = escapeHtml(entry.videoType ?? "video/mp4");
     metaTags.push(`<meta property="og:video" content="${safeVideo}">`);
+    metaTags.push(`<meta property="og:video:url" content="${safeVideo}">`);
     metaTags.push(`<meta property="og:video:secure_url" content="${safeVideo}">`);
-    metaTags.push(`<meta property="og:video:type" content="${escapeHtml(entry.videoType ?? "video/mp4")}">`);
+    metaTags.push(`<meta property="og:video:type" content="${safeVideoType}">`);
+    metaTags.push(`<meta name="twitter:player:stream" content="${safeVideo}">`);
+    metaTags.push(`<meta name="twitter:player:stream:content_type" content="${safeVideoType}">`);
     if (entry.width && entry.width > 0) {
       metaTags.push(`<meta property="og:video:width" content="${entry.width}">`);
+      metaTags.push(`<meta name="twitter:player:width" content="${entry.width}">`);
     }
     if (entry.height && entry.height > 0) {
       metaTags.push(`<meta property="og:video:height" content="${entry.height}">`);
+      metaTags.push(`<meta name="twitter:player:height" content="${entry.height}">`);
     }
   }
 

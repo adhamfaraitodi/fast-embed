@@ -7,6 +7,14 @@ interface FxTwitterPhoto {
   width?: number;
   height?: number;
   altText?: string;
+  type?: string;
+}
+
+interface FxTwitterVideoVariant {
+  url?: string;
+  bitrate?: number;
+  content_type?: string;
+  container?: string;
 }
 
 interface FxTwitterVideo {
@@ -16,7 +24,11 @@ interface FxTwitterVideo {
   height?: number;
   duration?: number;
   type?: string;
+  variants?: FxTwitterVideoVariant[];
+  formats?: FxTwitterVideoVariant[];
 }
+
+type FxTwitterMediaItem = FxTwitterVideo & FxTwitterPhoto;
 
 interface FxTwitterResponse {
   code?: number;
@@ -29,6 +41,7 @@ interface FxTwitterResponse {
       screen_name?: string;
     };
     media?: {
+      all?: FxTwitterMediaItem[];
       photos?: FxTwitterPhoto[];
       videos?: FxTwitterVideo[];
     };
@@ -40,6 +53,31 @@ export interface XExtractorDeps {
   timeoutMs: number;
   proxyVerifier: ProxyVerifier;
   ytdlp?: YtDlpExtractor;
+}
+
+function isDirectMp4Url(url: string): boolean {
+  return /\.mp4(?:$|\?)/i.test(url) && !/\.m3u8(?:$|\?)/i.test(url);
+}
+
+function pickBestMp4Url(vid: FxTwitterVideo): string | null {
+  if (vid.url && isDirectMp4Url(vid.url)) {
+    return vid.url;
+  }
+
+  const candidates = [...(vid.variants ?? []), ...(vid.formats ?? [])].filter(
+    (v): v is FxTwitterVideoVariant & { url: string } =>
+      Boolean(
+        v.url &&
+          (v.content_type === "video/mp4" || v.container === "mp4" || isDirectMp4Url(v.url))
+      )
+  );
+
+  if (candidates.length > 0) {
+    candidates.sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0));
+    return candidates[0]?.url ?? null;
+  }
+
+  return vid.url || null;
 }
 
 async function fetchJsonWithTimeout<T>(
@@ -85,12 +123,23 @@ export async function extractXPost(
 
   if (tweet) {
     const media: MediaItem[] = [];
+    const seenUrls = new Set<string>();
 
-    for (const vid of tweet.media?.videos ?? []) {
-      if (!vid.url) continue;
+    const videoSources: FxTwitterVideo[] =
+      tweet.media?.videos && tweet.media.videos.length > 0
+        ? tweet.media.videos
+        : (tweet.media?.all ?? []).filter(
+            (item) =>
+              item.type === "video" || item.type === "gif" || item.type === "animated_gif"
+          );
+
+    for (const vid of videoSources) {
+      const mp4Url = pickBestMp4Url(vid);
+      if (!mp4Url || seenUrls.has(mp4Url)) continue;
+      seenUrls.add(mp4Url);
       media.push({
-        type: vid.type === "gif" ? "gif" : "video",
-        url: vid.url,
+        type: vid.type === "gif" || vid.type === "animated_gif" ? "gif" : "video",
+        url: mp4Url,
         thumbnailUrl: vid.thumbnail_url,
         width: vid.width,
         height: vid.height,
@@ -98,8 +147,14 @@ export async function extractXPost(
       });
     }
 
-    for (const photo of tweet.media?.photos ?? []) {
-      if (!photo.url) continue;
+    const photoSources: FxTwitterPhoto[] =
+      tweet.media?.photos && tweet.media.photos.length > 0
+        ? tweet.media.photos
+        : (tweet.media?.all ?? []).filter((item) => item.type === "photo");
+
+    for (const photo of photoSources) {
+      if (!photo.url || seenUrls.has(photo.url)) continue;
+      seenUrls.add(photo.url);
       media.push({
         type: "image",
         url: photo.url,

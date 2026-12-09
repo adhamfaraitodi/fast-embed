@@ -6,9 +6,28 @@ function parsePositiveInt(value: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+function normalizePublicUrl(value: string | undefined): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+
+  const withScheme = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : `https://${trimmed.replace(/^\/+/, "")}`;
+
+  try {
+    const parsed = new URL(withScheme);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, "");
+  } catch {
+    return null;
+  }
+}
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): AppConfig {
-  const rawPublicUrl = env.PUBLIC_URL?.trim();
-  const publicUrl = rawPublicUrl ? rawPublicUrl.replace(/\/+$/, "") : null;
+  const publicUrl =
+    normalizePublicUrl(env.PUBLIC_URL) ?? normalizePublicUrl(env.RAILWAY_PUBLIC_DOMAIN);
   const rawCookies = env.META_COOKIES_BASE64?.trim();
   const metaCookiesBase64 = rawCookies ? rawCookies : null;
   const maxVideoSizeMb = parsePositiveInt(env.MAX_VIDEO_SIZE_MB, 50);

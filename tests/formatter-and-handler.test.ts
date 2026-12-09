@@ -7,7 +7,7 @@ import { ProxyVerifier } from "../src/utils/proxy-verifier";
 import type { ExtractedPost, FetchLike } from "../src/types";
 
 describe("buildReplyPayload", () => {
-  test("stores video metadata in OgCache and returns masked OG bridge link when publicUrl is set", () => {
+  test("stores video/gif metadata in OgCache and returns clean [↳](https://.../v/:id) masked link when publicUrl is set", () => {
     const cache = new OgCache({ max: 10, ttlMs: 60_000 });
     const post: ExtractedPost = {
       platform: "x",
@@ -20,9 +20,9 @@ describe("buildReplyPayload", () => {
       createdTimestamp: 1730000000,
       media: [
         {
-          type: "video",
-          url: "https://video.twimg.com/clip.mp4",
-          thumbnailUrl: "https://pbs.twimg.com/thumb.jpg",
+          type: "gif",
+          url: "https://video.twimg.com/tweet_video/clip.mp4",
+          thumbnailUrl: "https://pbs.twimg.com/tweet_video_thumb/thumb.jpg",
           width: 1280,
           height: 720,
         },
@@ -36,9 +36,9 @@ describe("buildReplyPayload", () => {
     });
 
     expect(cache.size).toBe(1);
-    expect(payload.content).toContain("https://fast-embed.up.railway.app/v/");
-    expect(payload.content).toContain("<https://x.com/alice/status/123>");
-    expect(payload.content).toContain("<t:1730000000:R>");
+    expect(payload.content).toMatch(
+      /^\[↳\]\(https:\/\/fast-embed\.up\.railway\.app\/v\/[A-Za-z0-9]+\) \[X\]\(<https:\/\/x\.com\/alice\/status\/123>\) • <t:1730000000:R>$/
+    );
     expect(payload.allowedMentions).toEqual({ parse: [], repliedUser: false });
   });
 
@@ -64,7 +64,7 @@ describe("buildReplyPayload", () => {
     const xPayload = buildReplyPayload(xPost, { cache, publicUrl: null });
     const tkPayload = buildReplyPayload(tiktokPost, { cache, publicUrl: null });
 
-    expect(xPayload.content).toContain("https://fixupx.com/alice/status/123");
+    expect(xPayload.content).toBe("[↳](https://fixupx.com/alice/status/123) [X](<https://x.com/alice/status/123>)");
     expect(tkPayload.content).toContain("||https://tnktok.com/@u/video/999||");
     expect(cache.size).toBe(0);
   });
@@ -198,8 +198,7 @@ describe("buildReplyPayload", () => {
     const normalPayload = buildReplyPayload(normalPost, { cache, publicUrl: null });
     const spoilerPayload = buildReplyPayload(spoilerPost, { cache, publicUrl: null });
 
-    expect(normalPayload.content).toContain("https://fixupx.com/a/status/1");
-    expect(normalPayload.content).toContain("<https://x.com/a/status/1>");
+    expect(normalPayload.content).toBe("[↳](https://fixupx.com/a/status/1) [X](<https://x.com/a/status/1>)");
     expect(spoilerPayload.content).toContain("||https://fixupx.com/a/status/1||");
   });
 });

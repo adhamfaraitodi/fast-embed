@@ -32,6 +32,19 @@ describe("ProxyVerifier", () => {
     ]);
   });
 
+  test("accepts FxEmbed/fixupx ActivityPub embed pages served to Discordbot", async () => {
+    const mockFetch: FetchLike = async () =>
+      new Response(
+        `<html><head><meta property="twitter:card" content="player"/><link href='https://fixupx.com/users/u/statuses/123' rel='alternate' type='application/activity+json'></head></html>`,
+        { status: 200, headers: { "content-type": "text/html" } }
+      );
+
+    const verifier = new ProxyVerifier({ fetchImpl: mockFetch, timeoutMs: 500 });
+    expect(await verifier.pickWorkingProxy(["https://fixupx.com/u/status/123"])).toBe(
+      "https://fixupx.com/u/status/123"
+    );
+  });
+
   test("skips recently failed proxy host during cooldown to stay fast", async () => {
     let deadAttempts = 0;
     const mockFetch: FetchLike = async (input) => {

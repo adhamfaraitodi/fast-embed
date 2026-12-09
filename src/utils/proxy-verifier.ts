@@ -12,6 +12,9 @@ const OG_MEDIA_REGEX =
 const OG_CONTENT_FIRST_REGEX =
   /<meta[^>]+content=["']https?:\/\/[^"']+["'][^>]+(?:property|name)=["'](?:og:video(?::url|:secure_url)?|og:image|twitter:player:stream)["']/i;
 
+const ACTIVITY_PUB_EMBED_REGEX =
+  /<link[^>]+type=["']application\/activity\+json["'][^>]*>/i;
+
 export class ProxyVerifier {
   private readonly timeoutMs: number;
   private readonly unhealthyCooldownMs: number;
@@ -72,7 +75,11 @@ export class ProxyVerifier {
       }
 
       const html = await res.text();
-      return OG_MEDIA_REGEX.test(html) || OG_CONTENT_FIRST_REGEX.test(html);
+      return (
+        OG_MEDIA_REGEX.test(html) ||
+        OG_CONTENT_FIRST_REGEX.test(html) ||
+        ACTIVITY_PUB_EMBED_REGEX.test(html)
+      );
     } catch {
       this.markUnhealthy(host);
       return false;
