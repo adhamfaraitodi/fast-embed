@@ -9,6 +9,8 @@ function parsePositiveInt(value: string | undefined, fallback: number): number {
 export function loadConfig(env: Record<string, string | undefined> = process.env): AppConfig {
   const rawPublicUrl = env.PUBLIC_URL?.trim();
   const publicUrl = rawPublicUrl ? rawPublicUrl.replace(/\/+$/, "") : null;
+  const rawCookies = env.META_COOKIES_BASE64?.trim();
+  const metaCookiesBase64 = rawCookies ? rawCookies : null;
   const maxVideoSizeMb = parsePositiveInt(env.MAX_VIDEO_SIZE_MB, 50);
 
   return {
@@ -22,5 +24,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     proxyTimeoutMs: parsePositiveInt(env.PROXY_TIMEOUT_MS, 1800),
     ytdlpTimeoutMs: parsePositiveInt(env.YTDLP_TIMEOUT_MS, 20_000),
     ytdlpConcurrency: parsePositiveInt(env.YTDLP_CONCURRENCY, 2),
+    metaCookiesBase64,
+    circuitBreakerThreshold: parsePositiveInt(env.CIRCUIT_BREAKER_THRESHOLD, 5),
+    circuitBreakerCooldownMs: parsePositiveInt(env.CIRCUIT_BREAKER_COOLDOWN_MS, 15 * 60 * 1000),
   };
 }

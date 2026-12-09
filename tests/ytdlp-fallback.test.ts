@@ -63,7 +63,7 @@ describe("selectProgressiveMp4", () => {
 });
 
 describe("YtDlpExtractor", () => {
-  test("runs metadata-only --dump-json --no-download and returns ExtractedPost without storing media", async () => {
+  test("runs metadata-only --dump-json --no-download with optional --cookies and returns ExtractedPost without storing media", async () => {
     let capturedArgs: string[] = [];
     const runner = async (args: string[]) => {
       capturedArgs = args;
@@ -96,6 +96,7 @@ describe("YtDlpExtractor", () => {
       concurrency: 2,
       timeoutMs: 5000,
       maxVideoSizeBytes: 50 * 1024 * 1024,
+      cookiesPath: "/tmp/fast-embed-cookies.txt",
       runCommand: runner,
     });
 
@@ -104,6 +105,8 @@ describe("YtDlpExtractor", () => {
     expect(capturedArgs).toContain("--dump-json");
     expect(capturedArgs).toContain("--no-download");
     expect(capturedArgs).toContain("--skip-download");
+    expect(capturedArgs).toContain("--cookies");
+    expect(capturedArgs).toContain("/tmp/fast-embed-cookies.txt");
     expect(post).not.toBeNull();
     expect(post?.source).toBe("ytdlp");
     expect(post?.media[0]?.url).toBe("https://cdn.example/cat.mp4");

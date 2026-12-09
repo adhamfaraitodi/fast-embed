@@ -15,6 +15,7 @@ describe("detectLinks", () => {
       spoiler: false,
       username: "elonmusk",
       postId: "1899999999999999999",
+      kind: "post",
       isShortLink: false,
     });
     expect(links[1]).toEqual({
@@ -24,6 +25,7 @@ describe("detectLinks", () => {
       spoiler: false,
       username: "jack",
       postId: "20",
+      kind: "post",
       isShortLink: false,
     });
   });
@@ -50,6 +52,7 @@ describe("detectLinks", () => {
       cleanUrl: "https://www.tiktok.com/@catlover.id/video/7345678901234567890",
       username: "catlover.id",
       postId: "7345678901234567890",
+      kind: "video",
       isShortLink: false,
     });
     expect(links[1]).toMatchObject({
@@ -57,6 +60,7 @@ describe("detectLinks", () => {
       cleanUrl: "https://www.tiktok.com/@photoguy/photo/7399999999999999999",
       username: "photoguy",
       postId: "7399999999999999999",
+      kind: "photo",
       isShortLink: false,
     });
   });
@@ -94,6 +98,134 @@ describe("detectLinks", () => {
     });
   });
 
+  test("detects YouTube Community Post links and normalizes to /post/<id>", () => {
+    const content = [
+      "https://www.youtube.com/post/UgkxAbCdEf1234567890?si=tracking123",
+      "https://www.youtube.com/channel/UC123456/community?lb=UgkxSecondPost999&si=abc",
+      "https://m.youtube.com/@mkbhd/community?lb=UgkxThirdPost777",
+      "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    ].join(" ");
+
+    const links = detectLinks(content);
+    expect(links).toHaveLength(3);
+    expect(links[0]).toMatchObject({
+      platform: "youtube",
+      postId: "UgkxAbCdEf1234567890",
+      cleanUrl: "https://www.youtube.com/post/UgkxAbCdEf1234567890",
+      kind: "community",
+    });
+    expect(links[1]).toMatchObject({
+      platform: "youtube",
+      postId: "UgkxSecondPost999",
+      cleanUrl: "https://www.youtube.com/post/UgkxSecondPost999",
+      kind: "community",
+    });
+    expect(links[2]).toMatchObject({
+      platform: "youtube",
+      postId: "UgkxThirdPost777",
+      cleanUrl: "https://www.youtube.com/post/UgkxThirdPost777",
+      kind: "community",
+    });
+  });
+
+  test("detects Instagram posts, reels, and share links while stripping igsh tracking", () => {
+    const content = [
+      "https://www.instagram.com/p/C9abcDEF123/?igsh=MzRlODBiNWFlZA==",
+      "https://www.instagram.com/reels/D1xyz987/?utm_source=ig_web",
+      "https://www.instagram.com/natgeo/reel/E2uvw456/",
+      "https://www.instagram.com/share/reel/BAcDef123",
+    ].join("\n");
+
+    const links = detectLinks(content);
+    expect(links).toHaveLength(4);
+    expect(links[0]).toMatchObject({
+      platform: "instagram",
+      cleanUrl: "https://www.instagram.com/p/C9abcDEF123/",
+      postId: "C9abcDEF123",
+      kind: "post",
+      isShortLink: false,
+    });
+    expect(links[1]).toMatchObject({
+      platform: "instagram",
+      cleanUrl: "https://www.instagram.com/reel/D1xyz987/",
+      postId: "D1xyz987",
+      kind: "reel",
+      isShortLink: false,
+    });
+    expect(links[2]).toMatchObject({
+      platform: "instagram",
+      cleanUrl: "https://www.instagram.com/reel/E2uvw456/",
+      postId: "E2uvw456",
+      kind: "reel",
+      isShortLink: false,
+    });
+    expect(links[3]).toMatchObject({
+      platform: "instagram",
+      cleanUrl: "https://www.instagram.com/share/reel/BAcDef123",
+      kind: "share",
+      isShortLink: true,
+    });
+  });
+
+  test("detects Facebook reels, watch, posts, and /share/ + fb.watch short links", () => {
+    const content = [
+      "https://fb.watch/abcDEF123/?mibextid=123",
+      "https://www.facebook.com/share/r/1A2B3C4D/?mibextid=wwXIfr",
+      "https://www.facebook.com/share/v/9X8Y7Z/",
+      "https://www.facebook.com/share/p/5P6Q7R/",
+      "https://www.facebook.com/reel/123456789012345/?s=yWDuG2",
+      "https://www.facebook.com/watch/?v=998877665544&ref=sharing",
+      "https://m.facebook.com/somepage/posts/pfbid02abc123?mibextid=xyz",
+    ].join("\n");
+
+    const links = detectLinks(content);
+    expect(links).toHaveLength(7);
+    expect(links[0]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://fb.watch/abcDEF123/",
+      kind: "share",
+      isShortLink: true,
+    });
+    expect(links[1]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/share/r/1A2B3C4D/",
+      kind: "share",
+      isShortLink: true,
+    });
+    expect(links[2]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/share/v/9X8Y7Z/",
+      kind: "share",
+      isShortLink: true,
+    });
+    expect(links[3]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/share/p/5P6Q7R/",
+      kind: "share",
+      isShortLink: true,
+    });
+    expect(links[4]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/reel/123456789012345/",
+      postId: "123456789012345",
+      kind: "reel",
+      isShortLink: false,
+    });
+    expect(links[5]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/watch/?v=998877665544",
+      postId: "998877665544",
+      kind: "video",
+      isShortLink: false,
+    });
+    expect(links[6]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/somepage/posts/pfbid02abc123",
+      kind: "post",
+      isShortLink: false,
+    });
+  });
+
   test("ignores suppressed links wrapped in angle brackets and already-proxied links", () => {
     const content = [
       "<https://x.com/user/status/11111>",
@@ -103,6 +235,11 @@ describe("detectLinks", () => {
       "https://tnktok.com/@user/video/55555",
       "https://vxtiktok.com/@user/video/66666",
       "https://tfxktok.com/@user/video/77777",
+      "https://kkinstagram.com/p/AAA111/",
+      "https://vxinstagram.com/reel/BBB222/",
+      "https://ddinstagram.com/p/CCC333/",
+      "https://facebed.com/reel/123456/",
+      "https://fxfb.com/reel/654321/",
       "<https://vt.tiktok.com/ZS99999/>",
     ].join(" ");
 

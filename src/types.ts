@@ -1,4 +1,4 @@
-export type Platform = "x" | "tiktok";
+export type Platform = "x" | "tiktok" | "youtube" | "instagram" | "facebook";
 
 export type FetchLike = (
   input: string | URL | Request,
@@ -13,6 +13,7 @@ export interface DetectedLink {
   /** Platform-specific parsed parts */
   username?: string;
   postId?: string;
+  kind?: "post" | "video" | "reel" | "photo" | "community" | "share";
   isShortLink?: boolean;
 }
 
@@ -29,12 +30,15 @@ export interface MediaItem {
 
 export interface ExtractedPost {
   platform: Platform;
-  source: "api" | "proxy" | "ytdlp";
+  source: "api" | "html" | "proxy" | "ytdlp" | "gallerydl";
   originalUrl: string;
   canonicalUrl: string;
   authorName?: string;
   authorHandle?: string;
+  authorAvatarUrl?: string;
   caption?: string;
+  likesText?: string;
+  publishedText?: string;
   createdTimestamp?: number;
   media: MediaItem[];
   /** Present when resolved via an external verified embed proxy */
@@ -69,4 +73,7 @@ export interface AppConfig {
   proxyTimeoutMs: number;
   ytdlpTimeoutMs: number;
   ytdlpConcurrency: number;
+  metaCookiesBase64: string | null;
+  circuitBreakerThreshold: number;
+  circuitBreakerCooldownMs: number;
 }

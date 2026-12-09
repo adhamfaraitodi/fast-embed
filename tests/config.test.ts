@@ -19,6 +19,9 @@ describe("loadConfig", () => {
     expect(cfg.proxyTimeoutMs).toBe(1800);
     expect(cfg.ytdlpTimeoutMs).toBe(20_000);
     expect(cfg.ytdlpConcurrency).toBe(2);
+    expect(cfg.metaCookiesBase64).toBeNull();
+    expect(cfg.circuitBreakerThreshold).toBe(5);
+    expect(cfg.circuitBreakerCooldownMs).toBe(15 * 60 * 1000);
   });
 
   test("allows empty PUBLIC_URL as null and ignores invalid numbers safely", () => {
@@ -27,14 +30,16 @@ describe("loadConfig", () => {
       PUBLIC_URL: "   ",
       PORT: "not-a-port",
       MAX_VIDEO_SIZE_MB: "-5",
+      META_COOKIES_BASE64: "   ",
     });
 
     expect(cfg.publicUrl).toBeNull();
     expect(cfg.port).toBe(3000);
     expect(cfg.maxVideoSizeBytes).toBe(50 * 1024 * 1024);
+    expect(cfg.metaCookiesBase64).toBeNull();
   });
 
-  test("honors custom numeric overrides", () => {
+  test("honors custom numeric and cookies overrides", () => {
     const cfg = loadConfig({
       DISCORD_TOKEN: "tok",
       CACHE_TTL_MS: "60000",
@@ -44,6 +49,9 @@ describe("loadConfig", () => {
       PROXY_TIMEOUT_MS: "1000",
       YTDLP_TIMEOUT_MS: "10000",
       YTDLP_CONCURRENCY: "1",
+      META_COOKIES_BASE64: "YWJj",
+      CIRCUIT_BREAKER_THRESHOLD: "3",
+      CIRCUIT_BREAKER_COOLDOWN_MS: "30000",
     });
 
     expect(cfg.cacheTtlMs).toBe(60_000);
@@ -53,5 +61,8 @@ describe("loadConfig", () => {
     expect(cfg.proxyTimeoutMs).toBe(1000);
     expect(cfg.ytdlpTimeoutMs).toBe(10_000);
     expect(cfg.ytdlpConcurrency).toBe(1);
+    expect(cfg.metaCookiesBase64).toBe("YWJj");
+    expect(cfg.circuitBreakerThreshold).toBe(3);
+    expect(cfg.circuitBreakerCooldownMs).toBe(30_000);
   });
 });

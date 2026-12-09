@@ -1,5 +1,6 @@
 import type { DetectedLink, ExtractedPost, FetchLike, MediaItem } from "../types";
 import type { ProxyVerifier } from "../utils/proxy-verifier";
+import { resolveRedirectUrl } from "../utils/redirect";
 import type { YtDlpExtractor } from "../utils/ytdlp-fallback";
 
 interface TikWmResponse {
@@ -32,36 +33,11 @@ export async function resolveTikTokRedirect(
   shortUrl: string,
   options: { fetchImpl?: FetchLike; timeoutMs: number }
 ): Promise<string> {
-  const fetchImpl = options.fetchImpl ?? fetch;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs);
-
-  try {
-    const res = await fetchImpl(shortUrl, {
-      method: "GET",
-      redirect: "follow",
-      signal: controller.signal,
-      headers: {
-        "User-Agent": "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)",
-      },
-    });
-    // Cancel body immediately — we only need the final redirected URL
-    await res.body?.cancel().catch(() => undefined);
-
-    if (res.url) {
-      const parsed = new URL(res.url);
-      if (parsed.hostname.toLowerCase().includes("tiktok.com")) {
-        parsed.search = "";
-        parsed.hash = "";
-        return parsed.toString();
-      }
-    }
-    return shortUrl;
-  } catch {
-    return shortUrl;
-  } finally {
-    clearTimeout(timer);
-  }
+  return resolveRedirectUrl(shortUrl, {
+    fetchImpl: options.fetchImpl,
+    timeoutMs: options.timeoutMs,
+    allowedHostSuffix: "tiktok.com",
+  });
 }
 
 function buildTikTokProxyCandidates(canonicalUrl: string): string[] {

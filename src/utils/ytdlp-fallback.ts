@@ -125,6 +125,7 @@ export interface YtDlpExtractorOptions {
   concurrency: number;
   timeoutMs: number;
   maxVideoSizeBytes: number;
+  cookiesPath?: string | null;
   runCommand?: CommandRunner;
 }
 
@@ -132,12 +133,14 @@ export class YtDlpExtractor {
   private readonly queue: PQueue;
   private readonly timeoutMs: number;
   private readonly maxVideoSizeBytes: number;
+  private readonly cookiesPath: string | null;
   private readonly runCommand: CommandRunner;
 
   constructor(options: YtDlpExtractorOptions) {
     this.queue = new PQueue({ concurrency: options.concurrency });
     this.timeoutMs = options.timeoutMs;
     this.maxVideoSizeBytes = options.maxVideoSizeBytes;
+    this.cookiesPath = options.cookiesPath ?? null;
     this.runCommand = options.runCommand ?? defaultBunRunner;
   }
 
@@ -153,8 +156,11 @@ export class YtDlpExtractor {
         "--skip-download",
         "--no-playlist",
         "--no-warnings",
-        url,
       ];
+      if (this.cookiesPath) {
+        args.push("--cookies", this.cookiesPath);
+      }
+      args.push(url);
 
       let cmdResult: CommandResult;
       try {

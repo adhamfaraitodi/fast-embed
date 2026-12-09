@@ -6,7 +6,9 @@ import {
   MediaGalleryBuilder,
   MediaGalleryItemBuilder,
   MessageFlags,
+  SectionBuilder,
   TextDisplayBuilder,
+  ThumbnailBuilder,
   type MessageReplyOptions,
 } from "discord.js";
 import type { ExtractedPost, Platform } from "../types";
@@ -22,6 +24,24 @@ const PLATFORM_META: Record<
     siteName: "TikTok (fast-embed)",
     colorHex: "#00F2EA",
     colorInt: 0x00f2ea,
+  },
+  youtube: {
+    label: "YouTube",
+    siteName: "YouTube Community (fast-embed)",
+    colorHex: "#FF0000",
+    colorInt: 0xff0000,
+  },
+  instagram: {
+    label: "Instagram",
+    siteName: "Instagram (fast-embed)",
+    colorHex: "#E1306C",
+    colorInt: 0xe1306c,
+  },
+  facebook: {
+    label: "Facebook",
+    siteName: "Facebook (fast-embed)",
+    colorHex: "#1877F2",
+    colorInt: 0x1877f2,
   },
 };
 
@@ -59,20 +79,33 @@ function formatAuthorHeader(post: ExtractedPost): string {
 
   if (post.createdTimestamp) {
     parts.push(`<t:${post.createdTimestamp}:R>`);
+  } else if (post.publishedText) {
+    parts.push(post.publishedText);
   }
+
+  if (post.likesText) {
+    parts.push(`👍 ${post.likesText}`);
+  }
+
   return parts.join(" • ");
 }
 
 function buildFallbackProxyUrl(post: ExtractedPost): string {
   if (post.platform === "x") {
-    return post.originalUrl.replace(/^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com/i, "https://fixupx.com");
+    return post.originalUrl.replace(
+      /^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com/i,
+      "https://fixupx.com"
+    );
   }
   try {
     const parsed = new URL(post.canonicalUrl);
-    return `https://tnktok.com${parsed.pathname}`;
+    if (post.platform === "tiktok") return `https://tnktok.com${parsed.pathname}`;
+    if (post.platform === "instagram") return `https://kkinstagram.com${parsed.pathname}`;
+    if (post.platform === "facebook") return `https://facebed.com${parsed.pathname}${parsed.search}`;
   } catch {
-    return post.originalUrl;
+    // fall through
   }
+  return post.originalUrl;
 }
 
 export interface FormatterContext {
@@ -197,7 +230,7 @@ export function buildReplyPayload(
     };
   }
 
-  // 4. Image / Carousel / Text Post via Discord Components V2
+  // 4. Image / Carousel / Community / Text Post via Discord Components V2
   const images = post.media.filter((m) => m.type === "image").slice(0, 10);
   const textLines = [
     formatAuthorHeader(post),
@@ -206,9 +239,17 @@ export function buildReplyPayload(
     .filter((line): line is string => Boolean(line))
     .join("\n");
 
-  const container = new ContainerBuilder()
-    .setAccentColor(meta.colorInt)
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(textLines));
+  const container = new ContainerBuilder().setAccentColor(meta.colorInt);
+
+  if (post.authorAvatarUrl) {
+    container.addSectionComponents(
+      new SectionBuilder()
+        .addTextDisplayComponents(new TextDisplayBuilder().setContent(textLines))
+        .setThumbnailAccessory(new ThumbnailBuilder().setURL(post.authorAvatarUrl))
+    );
+  } else {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(textLines));
+  }
 
   if (images.length > 0) {
     const gallery = new MediaGalleryBuilder().addItems(

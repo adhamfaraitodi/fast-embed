@@ -121,6 +121,32 @@ describe("buildReplyPayload", () => {
     expect(cache.size).toBe(0);
   });
 
+  test("renders YouTube Community Post with SectionBuilder avatar thumbnail, likes, and gallery", () => {
+    const cache = new OgCache({ max: 10, ttlMs: 60_000 });
+    const post: ExtractedPost = {
+      platform: "youtube",
+      source: "html",
+      originalUrl: "https://www.youtube.com/post/UgkxDemo",
+      canonicalUrl: "https://www.youtube.com/post/UgkxDemo",
+      authorName: "Tech Channel",
+      authorAvatarUrl: "https://yt3.ggpht.com/avatar.jpg",
+      caption: "Big announcement!",
+      likesText: "15K",
+      publishedText: "1 hour ago",
+      media: [{ type: "image", url: "https://yt3.ggpht.com/photo.jpg" }],
+      spoiler: false,
+    };
+
+    const payload = buildReplyPayload(post, { cache, publicUrl: null });
+    expect(payload.content).toBeUndefined();
+    expect(payload.flags).toBe(MessageFlags.IsComponentsV2);
+    const json = JSON.stringify(payload.components?.[0]);
+    expect(json).toContain("https://yt3.ggpht.com/avatar.jpg");
+    expect(json).toContain("https://yt3.ggpht.com/photo.jpg");
+    expect(json).toContain("15K");
+    expect(json).toContain("1 hour ago");
+  });
+
   test("renders Smart Size Guard card via Components V2 instead of og:video when video is oversized", () => {
     const cache = new OgCache({ max: 10, ttlMs: 60_000 });
     const post: ExtractedPost = {
@@ -304,6 +330,63 @@ describe("handleMessageCreate", () => {
     expect(replies[0]?.content).toContain("https://fast-embed.up.railway.app/v/");
     expect(suppressed).toBe(true);
     expect(cache.size).toBe(1);
+  });
+
+  test("routes YouTube Community, Instagram, and Facebook links in a single message end-to-end", async () => {
+    const replies: Array<{ content?: string; flags?: number }> = [];
+    let suppressed = false;
+
+    const userMsg: MinimalMessage = {
+      author: { bot: false },
+      content: [
+        "https://www.youtube.com/post/UgkxMix1",
+        "https://www.instagram.com/reel/IGReel1/",
+        "https://www.facebook.com/reel/987654321/",
+      ].join(" "),
+      reply: async (options) => {
+        replies.push(options as { content?: string; flags?: number });
+      },
+      suppressEmbeds: async (flag) => {
+        suppressed = flag;
+      },
+    };
+
+    const mockFetch: FetchLike = async (input) => {
+      const url = String(input);
+      if (url.includes("youtube.com/post/")) {
+        const yt = {
+          backstagePostRenderer: {
+            authorText: { simpleText: "YT Creator" },
+            contentText: { runs: [{ text: "Hello YT" }] },
+          },
+        };
+        return new Response(`<script>var ytInitialData = ${JSON.stringify(yt)};</script>`, {
+          status: 200,
+        });
+      }
+      if (url.startsWith("https://kkinstagram.com/") || url.startsWith("https://facebed.com/")) {
+        return new Response(`<meta property="og:video" content="https://cdn.meta/v.mp4">`, {
+          status: 200,
+        });
+      }
+      return new Response("fail", { status: 502 });
+    };
+
+    const cache = new OgCache({ max: 10, ttlMs: 60_000 });
+    await handleMessageCreate(userMsg, {
+      cache,
+      publicUrl: "https://fast-embed.up.railway.app",
+      fetchImpl: mockFetch,
+      fetchTimeoutMs: 1000,
+      maxVideoSizeBytes: 50 * 1024 * 1024,
+      proxyVerifier: new ProxyVerifier({ fetchImpl: mockFetch, timeoutMs: 1000 }),
+    });
+
+    expect(replies).toHaveLength(3);
+    expect(replies[0]?.flags).toBe(MessageFlags.IsComponentsV2);
+    expect(replies[1]?.content).toContain("https://kkinstagram.com/reel/IGReel1/");
+    expect(replies[2]?.content).toContain("https://facebed.com/reel/987654321/");
+    expect(suppressed).toBe(true);
   });
 
   test("does not throw if suppressEmbeds fails due to missing Manage Messages permission", async () => {
