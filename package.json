@@ -1,0 +1,22 @@
+{
+  "name": "fast-embed",
+  "version": "0.1.0",
+  "description": "Fast, zero-storage Discord auto-embed bot for X/Twitter and TikTok powered by Bun + discord.js",
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch src/index.ts",
+    "start": "bun src/index.ts",
+    "typecheck": "bunx tsc --noEmit",
+    "test": "bun test",
+    "test:coverage": "bun test --coverage"
+  },
+  "dependencies": {
+    "discord.js": "^14.19.3",
+    "lru-cache": "^11.0.2",
+    "p-queue": "^8.1.0"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.8.2"
+  }
+}
