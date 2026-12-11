@@ -4,6 +4,7 @@ import { formatCompactCount } from "../utils/format";
 import type { GalleryDlExtractor } from "../utils/gallerydl-fallback";
 import type { ProxyVerifier } from "../utils/proxy-verifier";
 import { resolveRedirectUrl } from "../utils/redirect";
+import { detectLinks } from "../utils/url-router";
 import type { YtDlpExtractor } from "../utils/ytdlp-fallback";
 
 export interface InstagramExtractorDeps {
@@ -91,24 +92,19 @@ function normalizeInstagramCanonical(urlStr: string): {
   canonicalUrl: string;
   shortcode?: string;
   segment?: string;
+  username?: string;
+  kind?: DetectedLink["kind"];
 } {
-  try {
-    const parsed = new URL(urlStr);
-    const match = parsed.pathname.match(
-      /^(?:\/[A-Za-z0-9._]+)?\/(p|reel|reels|tv)\/([A-Za-z0-9_-]+)\/?/i
-    );
-    if (match?.[1] && match[2]) {
-      const rawSeg = match[1].toLowerCase();
-      const segment = rawSeg === "reels" ? "reel" : rawSeg;
-      const shortcode = match[2];
-      return {
-        canonicalUrl: `https://www.instagram.com/${segment}/${shortcode}/`,
-        shortcode,
-        segment,
-      };
-    }
-  } catch {
-    // ignore malformed URL
+  const detected = detectLinks(urlStr)[0];
+  if (detected && detected.platform === "instagram" && !detected.isShortLink) {
+    const segMatch = detected.cleanUrl.match(/instagram\.com\/(p|reel|tv)\//i);
+    return {
+      canonicalUrl: detected.cleanUrl,
+      shortcode: detected.postId,
+      segment: segMatch?.[1]?.toLowerCase(),
+      username: detected.username,
+      kind: detected.kind,
+    };
   }
   return { canonicalUrl: urlStr };
 }
@@ -383,11 +379,14 @@ export async function extractInstagramPost(
     ? await resolveRedirectUrl(link.cleanUrl, {
         fetchImpl,
         timeoutMs: deps.timeoutMs,
-        allowedHostSuffix: "instagram.com",
+        allowedHostSuffix: ["instagram.com", "instagr.am"],
       })
     : link.cleanUrl;
 
-  const { canonicalUrl, shortcode, segment } = normalizeInstagramCanonical(resolvedUrl);
+  const { canonicalUrl, shortcode, segment, username, kind } =
+    normalizeInstagramCanonical(resolvedUrl);
+  const effectiveUsername = link.username ?? username;
+  const effectiveKind = kind ?? link.kind;
 
   // 1A. Fast Path: Direct Instagram Polaris SSR JSON (carousels, photos, direct .mp4 reels, avatar, caption, likes)
   const mainHtml = await fetchHtmlWithTimeout(
@@ -405,7 +404,7 @@ export async function extractInstagramPost(
         originalUrl: link.cleanUrl,
         canonicalUrl,
         authorName: polarisData.authorName,
-        authorHandle: polarisData.authorHandle ?? link.username,
+        authorHandle: polarisData.authorHandle ?? effectiveUsername,
         authorAvatarUrl: polarisData.authorAvatarUrl,
         caption: polarisData.caption,
         likesText: polarisData.likesText,
@@ -417,7 +416,7 @@ export async function extractInstagramPost(
   }
 
   // 1B. Fast Path Fallback for /p/ posts: Instagram's public /embed/captioned/?_fb_noscript=1 widget
-  if (shortcode && (segment === "p" || link.kind === "post")) {
+  if (shortcode && (segment === "p" || effectiveKind === "post")) {
     const embedUrl = `https://www.instagram.com/p/${shortcode}/embed/captioned/?_fb_noscript=1`;
     const embedHtml = await fetchHtmlWithTimeout(
       embedUrl,
@@ -433,7 +432,7 @@ export async function extractInstagramPost(
           source: "html",
           originalUrl: link.cleanUrl,
           canonicalUrl,
-          authorHandle: embedData.authorHandle ?? link.username,
+          authorHandle: embedData.authorHandle ?? effectiveUsername,
           authorAvatarUrl: embedData.authorAvatarUrl,
           caption: embedData.caption,
           likesText: embedData.likesText,
@@ -464,7 +463,10 @@ export async function extractInstagramPost(
     return null;
   }
 
-  const isReelOrVideo = /\/(reel|reels|tv)\//i.test(canonicalUrl) || link.kind === "reel";
+  const isReelOrVideo =
+    /\/(reel|reels|tv|clips)\//i.test(canonicalUrl) ||
+    effectiveKind === "reel" ||
+    effectiveKind === "video";
   let result: ExtractedPost | null = null;
 
   if (isReelOrVideo) {

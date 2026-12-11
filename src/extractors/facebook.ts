@@ -3,6 +3,7 @@ import type { CircuitBreaker } from "../utils/circuit-breaker";
 import type { GalleryDlExtractor } from "../utils/gallerydl-fallback";
 import type { ProxyVerifier } from "../utils/proxy-verifier";
 import { resolveRedirectUrl } from "../utils/redirect";
+import { detectLinks } from "../utils/url-router";
 import type { YtDlpExtractor } from "../utils/ytdlp-fallback";
 
 export interface FacebookExtractorDeps {
@@ -22,6 +23,7 @@ function buildFacebookProxyCandidates(canonicalUrl: string): string[] {
       return [
         `https://facebed.com${pathWithQuery}`,
         `https://fxfb.com${pathWithQuery}`,
+        `https://fxfacebook.com${pathWithQuery}`,
       ];
     }
   } catch {
@@ -36,14 +38,21 @@ export async function extractFacebookPost(
 ): Promise<ExtractedPost | null> {
   const fetchImpl = deps.fetchImpl ?? fetch;
 
-  const canonicalUrl = link.isShortLink
+  const resolvedUrl = link.isShortLink
     ? await resolveRedirectUrl(link.cleanUrl, {
         fetchImpl,
         timeoutMs: deps.timeoutMs,
-        allowedHostSuffix: "facebook.com",
-        preserveQueryKeys: ["v", "fbid", "story_fbid", "id"],
+        allowedHostSuffix: ["facebook.com", "fb.com"],
+        preserveQueryKeys: ["v", "fbid", "story_fbid", "id", "multi_permalinks"],
       })
     : link.cleanUrl;
+
+  const reParsed = link.isShortLink ? detectLinks(resolvedUrl)[0] : undefined;
+  const canonicalUrl =
+    reParsed && reParsed.platform === "facebook" && !reParsed.isShortLink
+      ? reParsed.cleanUrl
+      : resolvedUrl;
+  const effectiveKind = reParsed?.kind ?? link.kind;
 
   // 1. Fast Path: Verified embed proxy (<1s, no cookies required)
   const candidates = buildFacebookProxyCandidates(canonicalUrl);
@@ -66,9 +75,11 @@ export async function extractFacebookPost(
   }
 
   const isVideoLike =
-    /\/(reel|videos|watch)\b/i.test(canonicalUrl) ||
-    link.kind === "reel" ||
-    link.kind === "video";
+    /\/(reel|reels|videos|watch)\b/i.test(canonicalUrl) ||
+    /\/video\.php\b/i.test(canonicalUrl) ||
+    /[?&]v=\d+/i.test(canonicalUrl) ||
+    effectiveKind === "reel" ||
+    effectiveKind === "video";
 
   let result: ExtractedPost | null = null;
   if (isVideoLike) {

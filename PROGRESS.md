@@ -79,3 +79,19 @@
 - [x] **Tier 2 — Pembaruan Proxy Open-Source Aktif (`oginstagram.com`, `eeinstagram.com`, `zzinstagram.com`):**
   - Mengganti daftar proxy lama yang mati (`kkinstagram`/`vxinstagram`/`ddinstagram`) ke `oginstagram.com` dkk. di `src/extractors/instagram.ts`, `src/bot/formatter.ts`, dan `IGNORED_HOSTS` di `src/utils/url-router.ts`.
 - [x] Verifikasi penuh + uji live terhadap `https://www.instagram.com/p/DgsJkWXHUew/?utm_source=ig_web_copy_link&lqvp=NTc4MTIwNjQ2YQ==`: `bun run typecheck` (0 errors) & `bun run test:coverage` (**90/90 tests passed, 370 assertions, 89.44% func / 93.04% line coverage**).
+
+---
+
+## Sprint 6: Expanded Instagram & Facebook Link Coverage (Post, Video, Reels, Groups, Permalinks & Login-Gate Redirect Unwrap) — ✅ Completed
+- [x] **Perluasan Coverage URL Instagram Post, Video & Reels (`src/utils/url-router.ts`, `src/extractors/instagram.ts`):**
+  - Subdomain & short domain tambahan: `web.instagram.com`, `mobile.instagram.com`, `instagr.am`, serta unwrapping link shim `l.instagram.com/?u=...`.
+  - Varian path video & reels: `/clips/<shortcode>/`, `/<user>/clips/<shortcode>/`, `/reels/videos/<shortcode>/`, `/tv/<shortcode>/` (`kind: "video"`), `/<user>/tv/<shortcode>/`, `/video(s)/<shortcode>/`, serta URL embed `/p|reel|tv/<shortcode>/embed(/captioned)/`.
+  - Varian share link mobile terbaru: `/share/v/<code>`, `/share/tv/<code>`, `/share/video/<code>`, `/share/clips/<code>`, `/share/p|reel|reels/<code>`, dan `/share/<code>`.
+  - Proteksi false-positive agar halaman non-post (`/reels/`, `/reels/audio/<id>/`, `/stories/...`, `/explore/...`, profil) tidak ikut terdeteksi.
+- [x] **Perluasan Coverage URL Facebook Post, Video & Reels (`src/utils/url-router.ts`, `src/extractors/facebook.ts`):**
+  - Domain & subdomain tambahan: `fb.com`, `m.fb.com`, `mobile.facebook.com`, `touch.facebook.com`, `mtouch.facebook.com`, `free.facebook.com`, `d.facebook.com`, `business.facebook.com`, `fb.gg/v/<id|code>/`, `fb.watch/v/<code>/`, serta unwrapping `l.facebook.com/l.php?u=...` dan `facebook.com/plugins/(video|post).php?href=...`.
+  - **Facebook Posts:** `/groups/<group>/posts/<id>/`, `/groups/<group>/permalink/<id>/`, `/groups/<group>/?multi_permalinks=<id>`, `/story.php?story_fbid=<id>&id=<actor>`, `/permalink.php?story_fbid=<id>&id=<actor>`, `/<page>/posts/<seo-slug>/<id_atau_pfbid>/`, `/<page>/permalink/<id>/`, `/events/<id>/permalink/<post_id>/`, `/photo.php?fbid=<id_atau_pfbid>`, `/<page>/photos/<album_atau_pcb>/<photo_id>/`, dan `/share/(post|posts|p)/<code>/` maupun `/share/<code>/`.
+  - **Facebook Videos & Reels:** `/watch/live/?v=<id>`, `/<page>/watch/?v=<id>`, `/watch/<slug>/<id>/`, `/video.php?v|id=<id>`, `/video/video.php?v|id=<id>`, `/videos/<id>/`, `/<page>/videos/<vb_atau_slug>/<id>/` (multi-segmen), `/groups/<group>/videos/<id>/`, `/reels/<id>/` (plural), `/<page>/reel(s)/<id>/`, `/share/(video|videos|reel|reels|v|r)/<code>/`, serta fallback proxy ke-3 `fxfacebook.com` (`vxfacebook.com` di `IGNORED_HOSTS`).
+- [x] **Unwrapping Redirect Login Wall Meta (`src/utils/redirect.ts`):**
+  - Menyelamatkan URL asli post/video/reel saat short link (`/share/...`, `fb.watch/...`) di-redirect Meta ke `/login(.php)?next=...` atau `/accounts/login/?next=...` pada IP server cloud, serta menormalisasi ulang URL hasil redirect sebelum ekstraksi.
+- [x] Verifikasi penuh: `bun run typecheck` (0 errors) & `bun run test:coverage` (**97/97 tests passed, 421 assertions, 90.77% func / 93.91% line coverage**).

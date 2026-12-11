@@ -322,6 +322,47 @@ describe("extractInstagramPost", () => {
     expect(post?.proxyUrl).toBe("https://oginstagram.com/p/DgsJkWXHUew/");
   });
 
+  test("recovers canonical shortcode when /share/v/ redirects through /accounts/login/?next= to /clips/<shortcode>/", async () => {
+    const shareVideoLink: DetectedLink = {
+      platform: "instagram",
+      rawUrl: "https://www.instagram.com/share/v/BShareVid01/",
+      cleanUrl: "https://www.instagram.com/share/v/BShareVid01",
+      postId: "BShareVid01",
+      kind: "share",
+      spoiler: false,
+      isShortLink: true,
+    };
+
+    const mockFetch: FetchLike = async (input) => {
+      const url = String(input);
+      if (url === "https://www.instagram.com/share/v/BShareVid01") {
+        const res = new Response(null, { status: 200 });
+        Object.defineProperty(res, "url", {
+          value:
+            "https://www.instagram.com/accounts/login/?next=%2Fcreator.id%2Fclips%2FC8clipReel1%2F%3Figsh%3Dxyz",
+        });
+        return res;
+      }
+      if (url === "https://oginstagram.com/reel/C8clipReel1/") {
+        return new Response(`<meta property="og:video" content="https://oginstagram.com/v/1.mp4">`, {
+          status: 200,
+        });
+      }
+      return new Response("gated", { status: 404 });
+    };
+
+    const post = await extractInstagramPost(shareVideoLink, {
+      fetchImpl: mockFetch,
+      timeoutMs: 1000,
+      proxyVerifier: new ProxyVerifier({ fetchImpl: mockFetch, timeoutMs: 1000 }),
+      circuitBreaker: new CircuitBreaker(),
+    });
+
+    expect(post?.source).toBe("proxy");
+    expect(post?.canonicalUrl).toBe("https://www.instagram.com/reel/C8clipReel1/");
+    expect(post?.proxyUrl).toBe("https://oginstagram.com/reel/C8clipReel1/");
+  });
+
   test("falls back to gallery-dl for photo carousel posts when HTML and proxies are down", async () => {
     const downFetch: FetchLike = async () => new Response("down", { status: 503 });
     const gallerydl = new GalleryDlExtractor({

@@ -16,12 +16,13 @@ Bot Discord auto-embed super ringan berbasis **Bun + `discord.js`** untuk menamp
 | **X / Twitter** | `x.com/<user>/status/<id>`, `twitter.com/<user>/status/<id>`, `mobile.x.com/...`, `x.com/i/web/status/<id>` |
 | **TikTok** | `tiktok.com/@<user>/video/<id>`, `tiktok.com/@<user>/photo/<id>`, `vt.tiktok.com/<code>/`, `vm.tiktok.com/<code>/`, `tiktok.com/t/<code>/`, `m.tiktok.com/v/<id>.html` |
 | **YouTube Community** | `youtube.com/post/<id>`, `youtube.com/channel/<id>/community?lb=<id>`, `youtube.com/@<handle>/community?lb=<id>` |
-| **Instagram** | `instagram.com/p/<code>/`, `instagram.com/reel/<code>/`, `instagram.com/reels/<code>/`, `instagram.com/tv/<code>/`, `instagram.com/share/...` |
-| **Facebook** | `fb.watch/<code>/`, `facebook.com/share/r|v|p/<code>/`, `facebook.com/reel/<id>/`, `facebook.com/watch/?v=<id>`, `facebook.com/<page>/videos/<id>`, `facebook.com/<page>/posts/<id>`, `facebook.com/photo/?fbid=<id>` |
+| **Instagram** | `instagram.com/p/<code>/`, `instagram.com/<user>/p|reel|reels|tv|clips/<code>/`, `instagram.com/reel|reels|tv|clips/<code>/`, `instagram.com/reels/videos/<code>/`, `instagram.com/share/(p|reel|reels|tv|v|video|clips)/<code>/`, `instagram.com/share/<code>/`, `instagr.am/...`, `web|m|mobile.instagram.com/...`, `l.instagram.com/?u=...` |
+| **Facebook** | `fb.watch/(v/)?<code>/`, `fb.gg/v/<id>/`, `facebook.com/share/(r|v|p|reel|video|post)/<code>/`, `facebook.com/share/<code>/`, `facebook.com/reel|reels/<id>/`, `facebook.com/<page>/reel|reels/<id>/`, `facebook.com/watch(/live)?/?v=<id>`, `facebook.com/<page>/watch/?v=<id>`, `facebook.com/video.php?v|id=<id>`, `facebook.com/videos/<id>/`, `facebook.com/<page>/videos/(.../)?<id>/`, `facebook.com/groups/<group>/posts|permalink|videos/<id>/`, `facebook.com/groups/<group>/?multi_permalinks=<id>`, `facebook.com/story.php|permalink.php?story_fbid=<id>&id=<id>`, `facebook.com/<page>/posts|permalink/(<slug>/)?<id>`, `facebook.com/photo(.php)?/?fbid=<id>`, `facebook.com/<page>/photos/(<album>/)?<id>/`, `fb.com/...`, `web|m|mbasic|mobile|touch|mtouch|free.facebook.com/...` |
 
 Fitur deteksi tambahan:
-- Otomatis membersihkan parameter tracking (`?s=20`, `?si=...`, `?igsh=...`, `?utm_source=ig_web_copy_link`, `?lqvp=...`, `?mibextid=...`, `?_t=...`, dll.).
-- Mengabaikan link yang di-suppress dengan `<https://...>` dan link yang sudah memakai domain proxy (`fixupx.com`, `tnktok.com`, `oginstagram.com`, `facebed.com`, dll.).
+- Otomatis membersihkan parameter tracking (`?s=20`, `?si=...`, `?igsh=...`, `?utm_source=ig_web_copy_link`, `?lqvp=...`, `?mibextid=...`, `?_rdc=1&_rdr`, `?_t=...`, dll.).
+- Otomatis meng-unwrap link shim (`l.instagram.com/?u=...`, `l.facebook.com/l.php?u=...`), URL plugin embed (`facebook.com/plugins/video.php?href=...`), serta redirect login wall Meta (`/login/?next=...`, `/accounts/login/?next=...`).
+- Mengabaikan link yang di-suppress dengan `<https://...>` dan link yang sudah memakai domain proxy (`fixupx.com`, `tnktok.com`, `oginstagram.com`, `facebed.com`, `fxfacebook.com`, `vxfacebook.com`, dll.).
 - Menghormati spoiler Discord (`||https://...||`).
 - Otomatis menyembunyikan embed bawaan user (`suppressEmbeds(true)`) tanpa error bila bot tidak punya izin `Manage Messages`.
 
@@ -92,6 +93,16 @@ Untuk mendukung link post Instagram `/p/<shortcode>/` (termasuk link *Copy Link*
 
 ---
 
+## Ringkasan Sprint 6 (Expanded Instagram & Facebook Link Coverage)
+
+Karena format URL Instagram & Facebook berbeda-beda tergantung sumber salinan (Android/iOS share sheet, desktop web, mobile web, grup Facebook, PHP permalink, hingga link shim):
+
+1. **Coverage Penuh Variasi URL Instagram (`src/utils/url-router.ts`, `src/extractors/instagram.ts`):** Mendukung `/clips/<code>/`, `/reels/videos/<code>/`, `/tv/<code>/`, `/<user>/(p|reel|reels|tv|clips)/<code>/`, `/share/(p|reel|reels|tv|v|video|clips)/<code>/`, `/share/<code>/`, URL embed `/embed(/captioned)/`, domain `instagr.am` & `web|mobile.instagram.com`, serta unwrapping `l.instagram.com/?u=...` (sekaligus memfilter false-positive seperti `/reels/audio/<id>/`).
+2. **Coverage Penuh Variasi URL Facebook Post, Video & Reels (`src/utils/url-router.ts`, `src/extractors/facebook.ts`):** Mendukung post grup (`/groups/<group>/posts|permalink/<id>/` & `?multi_permalinks=<id>`), `story.php` & `permalink.php` (`?story_fbid=...&id=...`), post dengan SEO slug (`/<page>/posts/<slug>/<id>`), `photo.php?fbid=pfbid...`, album foto page (`/<page>/photos/<album>/<id>/`), event permalink, variasi video/live/reel (`/watch/live/?v=`, `/<page>/watch/?v=`, `video.php?v|id=`, `/videos/<id>/`, `/<page>/videos/<vb_atau_slug>/<id>/`, `/groups/<group>/videos/<id>/`, `/reels/<id>/`, `/<page>/reel(s)/<id>/`, `fb.watch/v/<code>/`, `fb.gg/v/<id>/`, `/share/(post|video|reel|p|v|r)/<code>/`, `/share/<code>/`), subdomain `fb.com` & `free|mtouch|mobile|touch.facebook.com`, serta unwrapping `l.facebook.com/l.php?u=...` dan `plugins/(video|post).php?href=...`.
+3. **Recovery Redirect Login Wall Meta (`src/utils/redirect.ts`):** Meng-unwrap parameter `?next=` saat short link `/share/...` atau `fb.watch/...` diarahkan Meta ke `/login(.php)?next=...` atau `/accounts/login/?next=...`, lalu menormalisasi ulang URL tujuan sebelum masuk ke extractor/proxy (`facebed.com`, `fxfb.com`, `fxfacebook.com`).
+
+---
+
 ## Static Performance Benchmark
 
 Benchmark statis (zero-network / fixture deterministik menggunakan presisi `Bun.nanoseconds()`) mengukur overhead murni internal bot pada seluruh *hot-path* melalui [`tests/static-benchmark.test.ts`](tests/static-benchmark.test.ts):
@@ -135,17 +146,17 @@ bun run test:coverage
 ```
 
 ### Hasil Test Coverage Terakhir
-Diukur langsung via `bun test --coverage` (**90/90 tests passed, 0 failed, 370 assertions**):
+Diukur langsung via `bun test --coverage` (**97/97 tests passed, 0 failed, 421 assertions**):
 
 | File | % Funcs | % Lines |
 | :--- | ---: | ---: |
-| **All files** | **89.44%** | **93.04%** |
+| **All files** | **90.77%** | **93.91%** |
 | `src/bot/formatter.ts` | 100.00% | 92.54% |
 | `src/bot/handler.ts` | 75.00% | 96.00% |
 | `src/config.ts` | 100.00% | 97.37% |
-| `src/extractors/facebook.ts` | 100.00% | 81.36% |
+| `src/extractors/facebook.ts` | 100.00% | 92.75% |
 | `src/extractors/index.ts` | 100.00% | 100.00% |
-| `src/extractors/instagram.ts` | 80.00% | 87.42% |
+| `src/extractors/instagram.ts` | 80.00% | 87.81% |
 | `src/extractors/tiktok.ts` | 85.71% | 96.06% |
 | `src/extractors/x.ts` | 87.50% | 97.16% |
 | `src/extractors/youtube.ts` | 88.89% | 91.79% |
@@ -157,8 +168,8 @@ Diukur langsung via `bun test --coverage` (**90/90 tests passed, 0 failed, 370 a
 | `src/utils/gallerydl-fallback.ts` | 80.00% | 77.57% |
 | `src/utils/html.ts` | 100.00% | 100.00% |
 | `src/utils/proxy-verifier.ts` | 83.33% | 96.83% |
-| `src/utils/redirect.ts` | 33.33% | 90.32% |
-| `src/utils/url-router.ts` | 100.00% | 90.97% |
+| `src/utils/redirect.ts` | 60.00% | 88.46% |
+| `src/utils/url-router.ts` | 100.00% | 98.53% |
 | `src/utils/ytdlp-fallback.ts` | 75.00% | 78.74% |
 
 ---

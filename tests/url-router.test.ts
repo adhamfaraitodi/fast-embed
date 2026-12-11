@@ -167,6 +167,97 @@ describe("detectLinks", () => {
     });
   });
 
+  test("detects extended Instagram variants (tv, clips, reels/videos, share/v|tv, instagr.am, web/mobile subdomains, embed & shim links)", () => {
+    const content = [
+      "https://www.instagram.com/tv/C9tvVideo01/?igsh=xyz",
+      "https://www.instagram.com/creator.id/tv/C9tvVideo02/",
+      "https://m.instagram.com/clips/C8clipReel1/?utm_source=ig_web",
+      "https://web.instagram.com/someuser/clips/C8clipReel2/",
+      "https://www.instagram.com/reels/videos/C7reelVid99/",
+      "https://www.instagram.com/share/v/BShareVid01/",
+      "https://www.instagram.com/share/tv/BShareTv02",
+      "https://www.instagram.com/share/BPlainShare03/",
+      "https://instagr.am/p/DShortDom04/?img_index=2",
+      "https://mobile.instagram.com/p/DEmbedPost05/embed/captioned/",
+      "https://l.instagram.com/?u=https%3A%2F%2Fwww.instagram.com%2Freel%2FDShimReel06%2F%3Figsh%3Dabc&e=AT123",
+    ].join("\n");
+
+    const links = detectLinks(content);
+    expect(links).toHaveLength(11);
+    expect(links[0]).toMatchObject({
+      platform: "instagram",
+      cleanUrl: "https://www.instagram.com/tv/C9tvVideo01/",
+      postId: "C9tvVideo01",
+      kind: "video",
+      isShortLink: false,
+    });
+    expect(links[1]).toMatchObject({
+      platform: "instagram",
+      cleanUrl: "https://www.instagram.com/tv/C9tvVideo02/",
+      username: "creator.id",
+      postId: "C9tvVideo02",
+      kind: "video",
+    });
+    expect(links[2]).toMatchObject({
+      platform: "instagram",
+      cleanUrl: "https://www.instagram.com/reel/C8clipReel1/",
+      postId: "C8clipReel1",
+      kind: "reel",
+    });
+    expect(links[3]).toMatchObject({
+      platform: "instagram",
+      cleanUrl: "https://www.instagram.com/reel/C8clipReel2/",
+      username: "someuser",
+      postId: "C8clipReel2",
+      kind: "reel",
+    });
+    expect(links[4]).toMatchObject({
+      platform: "instagram",
+      cleanUrl: "https://www.instagram.com/reel/C7reelVid99/",
+      postId: "C7reelVid99",
+      kind: "reel",
+    });
+    expect(links[5]).toMatchObject({
+      platform: "instagram",
+      cleanUrl: "https://www.instagram.com/share/v/BShareVid01",
+      postId: "BShareVid01",
+      kind: "share",
+      isShortLink: true,
+    });
+    expect(links[6]).toMatchObject({
+      platform: "instagram",
+      cleanUrl: "https://www.instagram.com/share/tv/BShareTv02",
+      postId: "BShareTv02",
+      kind: "share",
+      isShortLink: true,
+    });
+    expect(links[7]).toMatchObject({
+      platform: "instagram",
+      cleanUrl: "https://www.instagram.com/share/BPlainShare03",
+      postId: "BPlainShare03",
+      kind: "share",
+      isShortLink: true,
+    });
+    expect(links[8]).toMatchObject({
+      platform: "instagram",
+      cleanUrl: "https://www.instagram.com/p/DShortDom04/",
+      postId: "DShortDom04",
+      kind: "post",
+    });
+    expect(links[9]).toMatchObject({
+      platform: "instagram",
+      cleanUrl: "https://www.instagram.com/p/DEmbedPost05/",
+      postId: "DEmbedPost05",
+      kind: "post",
+    });
+    expect(links[10]).toMatchObject({
+      platform: "instagram",
+      cleanUrl: "https://www.instagram.com/reel/DShimReel06/",
+      postId: "DShimReel06",
+      kind: "reel",
+    });
+  });
+
   test("detects Facebook reels, watch, posts, and /share/ + fb.watch short links", () => {
     const content = [
       "https://fb.watch/abcDEF123/?mibextid=123",
@@ -226,6 +317,245 @@ describe("detectLinks", () => {
     });
   });
 
+  test("detects extended Facebook post variants (groups, story.php, permalink.php, slugged posts, photo.php, page photos, events, free/mtouch/fb.com)", () => {
+    const content = [
+      "https://www.facebook.com/groups/indonesiagaming/posts/987654321012345/?mibextid=abc",
+      "https://m.facebook.com/groups/1122334455/permalink/pfbid02GroupPostXYZ/",
+      "https://www.facebook.com/groups/1122334455/?multi_permalinks=7766554433&ref=share",
+      "https://m.facebook.com/story.php?story_fbid=pfbid02StoryAbc123&id=100064889900&mibextid=Nif5oz",
+      "https://www.facebook.com/permalink.php?story_fbid=5544332211&id=1000112233",
+      "https://www.facebook.com/IGN/posts/gta-6-trailer-2-breakdown/pfbid02SluggedPost99/",
+      "https://fb.com/somecreator/permalink/8899001122/",
+      "https://www.facebook.com/photo.php?fbid=pfbid02PhotoPhp77&set=a.12345&type=3",
+      "https://www.facebook.com/natgeo/photos/a.1015012345/1015987654321/?type=3",
+      "https://www.facebook.com/share/post/1SharePostWord/",
+      "https://free.facebook.com/share/1PlainShareCode/?mibextid=wwXIfr",
+      "https://mtouch.facebook.com/events/90909090/permalink/80808080/",
+    ].join("\n");
+
+    const links = detectLinks(content);
+    expect(links).toHaveLength(12);
+    expect(links[0]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/groups/indonesiagaming/posts/987654321012345/",
+      postId: "987654321012345",
+      kind: "post",
+      isShortLink: false,
+    });
+    expect(links[1]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/groups/1122334455/permalink/pfbid02GroupPostXYZ/",
+      postId: "pfbid02GroupPostXYZ",
+      kind: "post",
+      isShortLink: false,
+    });
+    expect(links[2]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/groups/1122334455/posts/7766554433/",
+      postId: "7766554433",
+      kind: "post",
+      isShortLink: false,
+    });
+    expect(links[3]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/permalink.php?story_fbid=pfbid02StoryAbc123&id=100064889900",
+      postId: "pfbid02StoryAbc123",
+      kind: "post",
+      isShortLink: false,
+    });
+    expect(links[4]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/permalink.php?story_fbid=5544332211&id=1000112233",
+      postId: "5544332211",
+      kind: "post",
+      isShortLink: false,
+    });
+    expect(links[5]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/IGN/posts/pfbid02SluggedPost99",
+      username: "IGN",
+      postId: "pfbid02SluggedPost99",
+      kind: "post",
+    });
+    expect(links[6]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/somecreator/posts/8899001122",
+      username: "somecreator",
+      postId: "8899001122",
+      kind: "post",
+    });
+    expect(links[7]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/photo/?fbid=pfbid02PhotoPhp77",
+      postId: "pfbid02PhotoPhp77",
+      kind: "photo",
+    });
+    expect(links[8]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/natgeo/photos/a.1015012345/1015987654321/",
+      username: "natgeo",
+      postId: "1015987654321",
+      kind: "photo",
+    });
+    expect(links[9]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/share/post/1SharePostWord/",
+      postId: "1SharePostWord",
+      kind: "share",
+      isShortLink: true,
+    });
+    expect(links[10]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/share/1PlainShareCode/",
+      postId: "1PlainShareCode",
+      kind: "share",
+      isShortLink: true,
+    });
+    expect(links[11]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/events/90909090/permalink/80808080/",
+      postId: "80808080",
+      kind: "post",
+      isShortLink: false,
+    });
+  });
+
+  test("detects extended Facebook video & reel variants (watch/live, video.php, reels plural, page reels, group videos, fb.watch/v/, fb.gg, plugins/video.php)", () => {
+    const content = [
+      "https://www.facebook.com/watch/live/?v=111222333444&ref=watch_permalink",
+      "https://www.facebook.com/somepage/watch/?v=222333444555",
+      "https://www.facebook.com/video.php?v=333444555666",
+      "https://m.facebook.com/video/video.php?id=444555666777",
+      "https://www.facebook.com/videos/555666777888/",
+      "https://www.facebook.com/IGN/videos/vb.12345/cool-gameplay/666777888999/?type=2&theater",
+      "https://www.facebook.com/groups/123456789/videos/777888999000/",
+      "https://www.facebook.com/reels/888999000111/?s=single_unit",
+      "https://web.facebook.com/creatorpage/reel/999000111222/",
+      "https://fb.watch/v/AbCdEf987/",
+      "https://fb.gg/v/123123123123/",
+      "https://fb.gg/v/ShortGgCode/",
+      "https://www.facebook.com/share/video/VidShareCode1/",
+      "https://www.facebook.com/plugins/video.php?href=https%3A%2F%2Fwww.facebook.com%2Fwatch%2F%3Fv%3D1010101010&show_text=0",
+      "https://l.facebook.com/l.php?u=https%3A%2F%2Fwww.facebook.com%2Freel%2F2020202020%2F&h=AT123",
+    ].join("\n");
+
+    const links = detectLinks(content);
+    expect(links).toHaveLength(15);
+    expect(links[0]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/watch/?v=111222333444",
+      postId: "111222333444",
+      kind: "video",
+    });
+    expect(links[1]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/watch/?v=222333444555",
+      postId: "222333444555",
+      kind: "video",
+    });
+    expect(links[2]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/watch/?v=333444555666",
+      postId: "333444555666",
+      kind: "video",
+    });
+    expect(links[3]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/watch/?v=444555666777",
+      postId: "444555666777",
+      kind: "video",
+    });
+    expect(links[4]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/watch/?v=555666777888",
+      postId: "555666777888",
+      kind: "video",
+    });
+    expect(links[5]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/IGN/videos/666777888999/",
+      username: "IGN",
+      postId: "666777888999",
+      kind: "video",
+    });
+    expect(links[6]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/groups/123456789/videos/777888999000/",
+      postId: "777888999000",
+      kind: "video",
+    });
+    expect(links[7]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/reel/888999000111/",
+      postId: "888999000111",
+      kind: "reel",
+    });
+    expect(links[8]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/reel/999000111222/",
+      username: "creatorpage",
+      postId: "999000111222",
+      kind: "reel",
+    });
+    expect(links[9]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://fb.watch/v/AbCdEf987/",
+      postId: "AbCdEf987",
+      kind: "share",
+      isShortLink: true,
+    });
+    expect(links[10]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/watch/?v=123123123123",
+      postId: "123123123123",
+      kind: "video",
+      isShortLink: false,
+    });
+    expect(links[11]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://fb.gg/v/ShortGgCode/",
+      postId: "ShortGgCode",
+      kind: "share",
+      isShortLink: true,
+    });
+    expect(links[12]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/share/video/VidShareCode1/",
+      postId: "VidShareCode1",
+      kind: "share",
+      isShortLink: true,
+    });
+    expect(links[13]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/watch/?v=1010101010",
+      postId: "1010101010",
+      kind: "video",
+    });
+    expect(links[14]).toMatchObject({
+      platform: "facebook",
+      cleanUrl: "https://www.facebook.com/reel/2020202020/",
+      postId: "2020202020",
+      kind: "reel",
+    });
+  });
+
+  test("ignores non-post Instagram and Facebook pages (profiles, audio pages, stories, watch home, marketplace, external shims)", () => {
+    const content = [
+      "https://www.instagram.com/maretacodes/",
+      "https://www.instagram.com/reels/",
+      "https://www.instagram.com/reels/audio/1234567890/",
+      "https://www.instagram.com/stories/maretacodes/1234567890/",
+      "https://www.instagram.com/explore/tags/coding/",
+      "https://www.facebook.com/IGN",
+      "https://www.facebook.com/groups/indonesiagaming/",
+      "https://www.facebook.com/watch/",
+      "https://www.facebook.com/marketplace/item/123456789/",
+      "https://l.facebook.com/l.php?u=https%3A%2F%2Fexample.com%2Fnews",
+    ].join("\n");
+
+    expect(detectLinks(content)).toHaveLength(0);
+  });
+
   test("ignores suppressed links wrapped in angle brackets and already-proxied links", () => {
     const content = [
       "<https://x.com/user/status/11111>",
@@ -243,6 +573,8 @@ describe("detectLinks", () => {
       "https://ddinstagram.com/p/CCC333/",
       "https://facebed.com/reel/123456/",
       "https://fxfb.com/reel/654321/",
+      "https://fxfacebook.com/reel/654321/",
+      "https://vxfacebook.com/reel/654321/",
       "<https://vt.tiktok.com/ZS99999/>",
     ].join(" ");
 
