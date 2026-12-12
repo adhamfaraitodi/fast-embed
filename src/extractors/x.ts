@@ -1,5 +1,6 @@
 import type { DetectedLink, ExtractedPost, FetchLike, MediaItem } from "../types";
 import { formatCompactCount } from "../utils/format";
+import { withTimeoutSignal } from "../utils/http";
 import type { ProxyVerifier } from "../utils/proxy-verifier";
 import type { YtDlpExtractor } from "../utils/ytdlp-fallback";
 
@@ -123,24 +124,21 @@ async function fetchJsonWithTimeout<T>(
   timeoutMs: number,
   fetchImpl: FetchLike
 ): Promise<T | null> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
   try {
-    const res = await fetchImpl(url, {
-      method: "GET",
-      signal: controller.signal,
-      headers: {
-        "User-Agent": "fast-embed/0.1 (+https://github.com/fast-embed)",
-        Accept: "application/json",
-      },
+    return await withTimeoutSignal(timeoutMs, async (signal) => {
+      const res = await fetchImpl(url, {
+        method: "GET",
+        signal,
+        headers: {
+          "User-Agent": "fast-embed/0.1 (+https://github.com/fast-embed)",
+          Accept: "application/json",
+        },
+      });
+      if (!res.ok) return null;
+      return (await res.json()) as T;
     });
-    if (!res.ok) return null;
-    return (await res.json()) as T;
   } catch {
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -163,7 +161,9 @@ export async function extractXPost(
   if (tweet) {
     const media: MediaItem[] = [];
     const seenUrls = new Set<string>();
-    let oversizedVideo = false;
+    let videoCount = 0;
+    let oversizedVideoCount = 0;
+    let photoCount = 0;
 
     const videoSources: FxTwitterVideo[] =
       tweet.media?.videos && tweet.media.videos.length > 0
@@ -177,8 +177,9 @@ export async function extractXPost(
       const picked = pickBestMp4Variant(vid, maxVideoSizeBytes);
       if (!picked || seenUrls.has(picked.url)) continue;
       seenUrls.add(picked.url);
+      videoCount++;
       if (picked.oversized) {
-        oversizedVideo = true;
+        oversizedVideoCount++;
       }
       media.push({
         type: vid.type === "gif" || vid.type === "animated_gif" ? "gif" : "video",
@@ -188,6 +189,7 @@ export async function extractXPost(
         height: vid.height,
         durationSec: vid.duration,
         sizeBytes: picked.estimatedBytes,
+        oversized: picked.oversized || undefined,
       });
     }
 
@@ -199,6 +201,7 @@ export async function extractXPost(
     for (const photo of photoSources) {
       if (!photo.url || seenUrls.has(photo.url)) continue;
       seenUrls.add(photo.url);
+      photoCount++;
       media.push({
         type: "image",
         url: photo.url,
@@ -207,6 +210,8 @@ export async function extractXPost(
         altText: photo.altText,
       });
     }
+
+    const oversizedVideo = videoCount > 0 && oversizedVideoCount === videoCount && photoCount === 0;
 
     return {
       platform: "x",

@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import PQueue from "p-queue";
+import { GalleryDlExtractor } from "../src/utils/gallerydl-fallback";
 import { YtDlpExtractor, selectProgressiveMp4 } from "../src/utils/ytdlp-fallback";
 
 describe("selectProgressiveMp4", () => {
@@ -110,6 +112,7 @@ describe("YtDlpExtractor", () => {
     expect(post).not.toBeNull();
     expect(post?.source).toBe("ytdlp");
     expect(post?.media[0]?.url).toBe("https://cdn.example/cat.mp4");
+    expect(post?.media[0]?.oversized).toBeUndefined();
     expect(post?.oversizedVideo).toBe(false);
   });
 
@@ -141,6 +144,7 @@ describe("YtDlpExtractor", () => {
 
     const post = await extractor.extract("tiktok", "https://www.tiktok.com/@c/video/99", false);
     expect(post?.oversizedVideo).toBe(true);
+    expect(post?.media[0]?.oversized).toBe(true);
     expect(post?.media[0]?.thumbnailUrl).toBe("https://cdn.example/big.jpg");
   });
 
@@ -153,5 +157,96 @@ describe("YtDlpExtractor", () => {
     });
 
     expect(await extractor.extract("x", "https://x.com/a/status/1", false)).toBeNull();
+  });
+
+  test("shared PQueue limits combined ytdlp and gallerydl active runs to concurrency", async () => {
+    const sharedQueue = new PQueue({ concurrency: 2 });
+    let active = 0;
+    let maxActive = 0;
+    let totalCalls = 0;
+
+    const trackRun = async (stdout: string) => {
+      active += 1;
+      totalCalls += 1;
+      if (active > maxActive) maxActive = active;
+      await Bun.sleep(25);
+      active -= 1;
+      return { exitCode: 0, stdout, stderr: "" };
+    };
+
+    const ytdlp = new YtDlpExtractor({
+      concurrency: 2,
+      queue: sharedQueue,
+      timeoutMs: 5000,
+      maxVideoSizeBytes: 50 * 1024 * 1024,
+      runCommand: () =>
+        trackRun(
+          JSON.stringify({
+            title: "Clip",
+            url: "https://cdn.example/clip.mp4",
+          })
+        ),
+    });
+
+    const gallerydl = new GalleryDlExtractor({
+      concurrency: 2,
+      queue: sharedQueue,
+      timeoutMs: 5000,
+      runCommand: () =>
+        trackRun(JSON.stringify([[3, "https://scontent.cdninstagram.com/slide.jpg", {}]])),
+    });
+
+    const results = await Promise.all([
+      ytdlp.extract("instagram", "https://www.instagram.com/reel/1/", false),
+      gallerydl.extract("instagram", "https://www.instagram.com/p/1/", false),
+      ytdlp.extract("instagram", "https://www.instagram.com/reel/2/", false),
+      gallerydl.extract("instagram", "https://www.instagram.com/p/2/", false),
+    ]);
+
+    expect(results.every((r) => r !== null)).toBe(true);
+    expect(totalCalls).toBe(4);
+    expect(maxActive).toBe(2);
+  });
+
+  test("maxPending drops excess queued calls immediately without invoking runCommand", async () => {
+    let runCalls = 0;
+    const gates: Array<() => void> = [];
+
+    const extractor = new YtDlpExtractor({
+      concurrency: 1,
+      maxPending: 1,
+      timeoutMs: 5000,
+      maxVideoSizeBytes: 50 * 1024 * 1024,
+      runCommand: async () => {
+        runCalls += 1;
+        await new Promise<void>((resolve) => {
+          gates.push(resolve);
+        });
+        return {
+          exitCode: 0,
+          stdout: JSON.stringify({ url: "https://cdn.example/video.mp4" }),
+          stderr: "",
+        };
+      },
+    });
+
+    const p1 = extractor.extract("tiktok", "https://www.tiktok.com/@a/video/1", false);
+    const p2 = extractor.extract("tiktok", "https://www.tiktok.com/@a/video/2", false);
+    const p3 = extractor.extract("tiktok", "https://www.tiktok.com/@a/video/3", false);
+    const p4 = extractor.extract("tiktok", "https://www.tiktok.com/@a/video/4", false);
+
+    // Excess calls drop immediately while p1 is active and p2 fills maxPending=1
+    expect(await p3).toBeNull();
+    expect(await p4).toBeNull();
+
+    // Release p1, then p2 once it starts
+    gates.shift()?.();
+    await Bun.sleep(5);
+    gates.shift()?.();
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1).not.toBeNull();
+    expect(r2).not.toBeNull();
+    expect(runCalls).toBe(2);
   });
 });

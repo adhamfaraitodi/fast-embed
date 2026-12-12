@@ -26,6 +26,7 @@ export interface MediaItem {
   durationSec?: number;
   sizeBytes?: number;
   altText?: string;
+  oversized?: boolean;
 }
 
 export interface ExtractedPost {

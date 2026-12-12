@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { extractTikTokPost, resolveTikTokRedirect } from "../src/extractors/tiktok";
+import { extractTikTokPost } from "../src/extractors/tiktok";
 import { ProxyVerifier } from "../src/utils/proxy-verifier";
+import { resolveRedirectUrl } from "../src/utils/redirect";
 import { YtDlpExtractor } from "../src/utils/ytdlp-fallback";
 import type { DetectedLink, FetchLike } from "../src/types";
 
-describe("resolveTikTokRedirect", () => {
+describe("TikTok redirect resolution", () => {
   test("resolves vt.tiktok.com short link to clean canonical URL without tracking query params", async () => {
     const mockFetch: FetchLike = async () => {
       const res = new Response(null, { status: 200 });
@@ -14,9 +15,10 @@ describe("resolveTikTokRedirect", () => {
       return res;
     };
 
-    const resolved = await resolveTikTokRedirect("https://vt.tiktok.com/ZSjAbCdEf/", {
+    const resolved = await resolveRedirectUrl("https://vt.tiktok.com/ZSjAbCdEf/", {
       fetchImpl: mockFetch,
       timeoutMs: 1000,
+      allowedHostSuffix: "tiktok.com",
     });
 
     expect(resolved).toBe("https://www.tiktok.com/@creator/video/7355555555555555555");

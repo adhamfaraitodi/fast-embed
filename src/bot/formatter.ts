@@ -45,7 +45,9 @@ const PLATFORM_META: Record<
   },
 };
 
-const SAFE_MENTIONS = { parse: [] as const, repliedUser: false };
+function safeMentions(): MessageReplyOptions["allowedMentions"] {
+  return { parse: [], repliedUser: false };
+}
 
 function truncate(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text;
@@ -129,6 +131,23 @@ function appendHeaderSection(
   }
 }
 
+function appendFooterAndLinkButton(
+  container: ContainerBuilder,
+  statsFooter: string | null,
+  label: string,
+  url: string
+): void {
+  if (statsFooter) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(statsFooter));
+  }
+
+  container.addActionRowComponents(
+    new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(label).setURL(url)
+    )
+  );
+}
+
 function buildFallbackProxyUrl(post: ExtractedPost): string {
   if (post.platform === "x") {
     return post.originalUrl.replace(
@@ -168,17 +187,22 @@ export function buildReplyPayload(
 
     return {
       content,
-      allowedMentions: { parse: [], repliedUser: false },
+      allowedMentions: safeMentions(),
     };
   }
 
-  const firstVideo = post.media.find((m) => m.type === "video" || m.type === "gif");
+  const isItemOversized = (m: MediaItem): boolean =>
+    Boolean(m.oversized || (post.oversizedVideo && (m.type === "video" || m.type === "gif")));
+  const playableMedia = post.media.filter((m) => !isItemOversized(m));
+  const oversizedVideo = post.media.find(
+    (m) => (m.type === "video" || m.type === "gif") && isItemOversized(m)
+  );
 
   // 2. Smart Size Guard: video too large for Discord's inline player
-  if (firstVideo && post.oversizedVideo) {
+  if (oversizedVideo && playableMedia.length === 0) {
     const infoBits = [
-      formatDuration(firstVideo.durationSec),
-      formatSizeMb(firstVideo.sizeBytes),
+      formatDuration(oversizedVideo.durationSec),
+      formatSizeMb(oversizedVideo.sizeBytes),
     ].filter((v): v is string => Boolean(v));
 
     const warningLine =
@@ -197,38 +221,28 @@ export function buildReplyPayload(
     const container = new ContainerBuilder().setAccentColor(meta.colorInt);
     appendHeaderSection(container, textLines, post.authorAvatarUrl);
 
-    if (isValidHttpUrl(firstVideo.thumbnailUrl)) {
+    if (isValidHttpUrl(oversizedVideo.thumbnailUrl)) {
       container.addMediaGalleryComponents(
         new MediaGalleryBuilder().addItems(
           new MediaGalleryItemBuilder()
-            .setURL(firstVideo.thumbnailUrl)
+            .setURL(oversizedVideo.thumbnailUrl)
             .setSpoiler(post.spoiler)
         )
       );
     }
 
-    if (statsFooter) {
-      container.addTextDisplayComponents(new TextDisplayBuilder().setContent(statsFooter));
-    }
-
-    container.addActionRowComponents(
-      new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder()
-          .setStyle(ButtonStyle.Link)
-          .setLabel(`Watch on ${meta.label}`)
-          .setURL(post.originalUrl)
-      )
-    );
+    appendFooterAndLinkButton(container, statsFooter, `Watch on ${meta.label}`, post.originalUrl);
 
     return {
       flags: MessageFlags.IsComponentsV2,
       components: [container],
-      allowedMentions: { parse: [...SAFE_MENTIONS.parse], repliedUser: SAFE_MENTIONS.repliedUser },
+      allowedMentions: safeMentions(),
     };
   }
 
   // 3. Extensionless CDN video streams -> Zero-Storage OpenGraph Bridge (/v/:id)
-  if (firstVideo && !isDirectGalleryMediaItem(firstVideo)) {
+  const firstPlayableVideo = playableMedia.find((m) => m.type === "video" || m.type === "gif");
+  if (firstPlayableVideo && !isDirectGalleryMediaItem(firstPlayableVideo)) {
     if (ctx.publicUrl) {
       const title = post.authorName
         ? post.authorHandle
@@ -241,11 +255,11 @@ export function buildReplyPayload(
         title,
         description: post.caption ? truncate(post.caption, 300) : `Watch on ${meta.label}`,
         originalUrl: post.originalUrl,
-        videoUrl: firstVideo.url,
+        videoUrl: firstPlayableVideo.url,
         videoType: "video/mp4",
-        imageUrl: firstVideo.thumbnailUrl,
-        width: firstVideo.width,
-        height: firstVideo.height,
+        imageUrl: firstPlayableVideo.thumbnailUrl,
+        width: firstPlayableVideo.width,
+        height: firstPlayableVideo.height,
         siteName: meta.siteName,
         themeColor: meta.colorHex,
       });
@@ -257,7 +271,7 @@ export function buildReplyPayload(
 
       return {
         content,
-        allowedMentions: { parse: [], repliedUser: false },
+        allowedMentions: safeMentions(),
       };
     }
 
@@ -268,12 +282,12 @@ export function buildReplyPayload(
 
     return {
       content,
-      allowedMentions: { parse: [], repliedUser: false },
+      allowedMentions: safeMentions(),
     };
   }
 
   // 4. Unified Discord Components V2 Card (Direct .mp4 Video / GIF / Photo / Carousel / Community)
-  const galleryItems = post.media.filter(isDirectGalleryMediaItem).slice(0, 10);
+  const galleryItems = playableMedia.filter(isDirectGalleryMediaItem).slice(0, 10);
   const textLines = [
     formatAuthorHeader(post),
     post.caption ? truncate(post.caption, 600) : null,
@@ -299,22 +313,11 @@ export function buildReplyPayload(
     container.addMediaGalleryComponents(gallery);
   }
 
-  if (statsFooter) {
-    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(statsFooter));
-  }
-
-  container.addActionRowComponents(
-    new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder()
-        .setStyle(ButtonStyle.Link)
-        .setLabel(`Open on ${meta.label}`)
-        .setURL(post.originalUrl)
-    )
-  );
+  appendFooterAndLinkButton(container, statsFooter, `Open on ${meta.label}`, post.originalUrl);
 
   return {
     flags: MessageFlags.IsComponentsV2,
     components: [container],
-    allowedMentions: { parse: [], repliedUser: false },
+    allowedMentions: safeMentions(),
   };
 }

@@ -1,4 +1,5 @@
 import type { DetectedLink, ExtractedPost, FetchLike, MediaItem } from "../types";
+import { withTimeoutSignal } from "../utils/http";
 
 export interface YouTubeExtractorDeps {
   fetchImpl?: FetchLike;
@@ -66,8 +67,17 @@ function normalizeUrl(url?: string): string | undefined {
 function pickBestThumbnail(list?: YtThumbnailList): YtThumbnail | undefined {
   const thumbs = list?.thumbnails;
   if (!Array.isArray(thumbs) || thumbs.length === 0) return undefined;
-  const sorted = [...thumbs].sort((a, b) => (b.width ?? 0) - (a.width ?? 0));
-  return sorted[0];
+  let best = thumbs[0];
+  let bestWidth = best?.width ?? 0;
+  for (let i = 1; i < thumbs.length; i++) {
+    const candidate = thumbs[i];
+    const width = candidate?.width ?? 0;
+    if (width > bestWidth) {
+      best = candidate;
+      bestWidth = width;
+    }
+  }
+  return best;
 }
 
 export function parseYtInitialData(html: string): unknown | null {
@@ -139,8 +149,8 @@ function findBackstagePost(node: unknown): BackstagePostRenderer | null {
     return record.backstagePostRenderer as BackstagePostRenderer;
   }
 
-  for (const value of Object.values(record)) {
-    const found = findBackstagePost(value);
+  for (const key in record) {
+    const found = findBackstagePost(record[key]);
     if (found) return found;
   }
 
@@ -152,29 +162,28 @@ export async function extractYouTubeCommunityPost(
   deps: YouTubeExtractorDeps
 ): Promise<ExtractedPost | null> {
   const fetchImpl = deps.fetchImpl ?? fetch;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), deps.timeoutMs);
 
-  let html: string;
+  let html: string | null;
   try {
-    const res = await fetchImpl(link.cleanUrl, {
-      method: "GET",
-      redirect: "follow",
-      signal: controller.signal,
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        "Accept-Language": "en-US,en;q=0.9",
-        Cookie: "CONSENT=YES+cb.20210328-17-p0.en+FX+999",
-      },
+    html = await withTimeoutSignal(deps.timeoutMs, async (signal) => {
+      const res = await fetchImpl(link.cleanUrl, {
+        method: "GET",
+        redirect: "follow",
+        signal,
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+          "Accept-Language": "en-US,en;q=0.9",
+          Cookie: "CONSENT=YES+cb.20210328-17-p0.en+FX+999",
+        },
+      });
+      if (!res.ok) return null;
+      return res.text();
     });
-    if (!res.ok) return null;
-    html = await res.text();
   } catch {
     return null;
-  } finally {
-    clearTimeout(timer);
   }
+  if (!html) return null;
 
   const ytData = parseYtInitialData(html);
   if (!ytData) return null;

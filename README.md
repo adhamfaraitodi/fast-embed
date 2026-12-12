@@ -103,6 +103,17 @@ Karena format URL Instagram & Facebook berbeda-beda tergantung sumber salinan (A
 
 ---
 
+## Ringkasan Sprint 7 (Code Audit Hardening, Performance & Lean Refactor)
+
+Berdasarkan hasil audit kode menyeluruh (`/ponytail-audit`), Sprint 7 memperbaiki 15 temuan reliabilitas, keamanan memori, performa, dan duplikasi kode:
+
+1. **Perlindungan Burst & Bounded Shared CLI Queue (`src/utils/circuit-breaker.ts`, `src/utils/spawn.ts`, `src/utils/meta-fallback.ts`, `src/index.ts`):** `yt-dlp` dan `gallery-dl` kini berbagi satu `PQueue` bersama dengan batas antrean (`maxPending = 10`), re-check circuit breaker sebelum spawn, `recordFailure` idempoten saat breaker terbuka, dan terminasi paksa `SIGKILL` saat timeout agar slot antrean tidak pernah macet.
+2. **Guard RAM 64 KB & Hedged Proxy Verification (`src/utils/proxy-verifier.ts`):** Menolak response non-teks (seperti redirect ke `.mp4`/gambar), membatasi bacaan body HTML maksimal `64 KB` via stream cancel, dan memakai *hedged verification* (`600ms`) agar proxy lambat tidak menahan balasan hingga `5.4s`.
+3. **Short-TTL Extraction Cache & In-Flight Deduplication (`src/extractors/index.ts`):** Menambahkan `ExtractionCache` (500 item, TTL 5 menit + coalescing request paralel) agar link populer yang dibagikan bersamaan hanya memicu satu request upstream sambil tetap menjaga flag `spoiler` tiap pesan.
+4. **Perbaikan Edge-Case Chat, Multi-Video & Performa Hot-Path (`src/utils/url-router.ts`, `src/extractors/x.ts`, `src/extractors/instagram.ts`, `src/bot/formatter.ts`, `src/utils/cache.ts`, `src/server/og-server.ts`):** Pemangkasan tanda baca akhir kalimat + fast-path `://` pada `detectLinks`, flag `oversized` per-`MediaItem`, guard Unicode `0..0x10ffff` di parser Instagram, memoisasi HTML di `OgCache` + skip render pada `HEAD /v/:id`, serta penghapusan duplikasi timeout HTTP & fallback Meta via `withTimeoutSignal()` dan `runMetaCliFallback()`.
+
+---
+
 ## Static Performance Benchmark
 
 Benchmark statis (zero-network / fixture deterministik menggunakan presisi `Bun.nanoseconds()`) mengukur overhead murni internal bot pada seluruh *hot-path* melalui [`tests/static-benchmark.test.ts`](tests/static-benchmark.test.ts):
@@ -116,14 +127,14 @@ bun run test:bench
 
 | Operasi / Hot Path | Iterasi | Avg Latency | P95 Latency | Throughput |
 | :--- | ---: | ---: | ---: | ---: |
-| **URL Router:** `detectLinks` (5 URL lintas platform + strip tracking) | 5,000 | `5.81 µs` | `9.70 µs` | `~172,099 ops/s` |
-| **LRU Cache:** `OgCache.set` + `OgCache.get` (kapasitas 1,000 item) | 10,000 | `1.05 µs` | `1.70 µs` | `~954,344 ops/s` |
-| **OG Renderer:** `renderOgHtml` (meta tag video + Twitter player) | 10,000 | `3.58 µs` | `5.00 µs` | `~278,972 ops/s` |
-| **YouTube Parser:** `parseYtInitialData` (~5 KB HTML fixture) | 5,000 | `3.33 µs` | `4.10 µs` | `~300,743 ops/s` |
-| **Formatter:** `buildReplyPayload` (Video OG Bridge) | 5,000 | `1.52 µs` | `2.20 µs` | `~659,483 ops/s` |
-| **Formatter:** `buildReplyPayload` (Unified Components V2 Card) | 5,000 | `8.78 µs` | `12.00 µs` | `~113,923 ops/s` |
-| **E2E Pipeline:** `handleMessageCreate` (Unified X video end-to-end) | 1,000 | `21.45 µs` | `31.70 µs` | `~46,629 ops/s` |
-| **OG HTTP Server:** `Bun.serve` `GET /v/:id` (HTTP loopback penuh) | 400 | `52.24 µs` (`0.05 ms`) | `84.70 µs` (`0.08 ms`) | `~19,141 req/s` |
+| **URL Router:** `detectLinks` (5 URL lintas platform + strip tracking) | 5,000 | `7.63 µs` | `12.30 µs` | `~131,068 ops/s` |
+| **LRU Cache:** `OgCache.set` + `OgCache.get` (kapasitas 1,000 item) | 10,000 | `1.15 µs` | `1.70 µs` | `~870,292 ops/s` |
+| **OG Renderer:** `renderOgHtml` (meta tag video + Twitter player) | 10,000 | `3.70 µs` | `5.30 µs` | `~269,951 ops/s` |
+| **YouTube Parser:** `parseYtInitialData` (~5 KB HTML fixture) | 5,000 | `3.33 µs` | `4.10 µs` | `~300,593 ops/s` |
+| **Formatter:** `buildReplyPayload` (Video OG Bridge) | 5,000 | `2.26 µs` | `3.20 µs` | `~442,435 ops/s` |
+| **Formatter:** `buildReplyPayload` (Unified Components V2 Card) | 5,000 | `9.61 µs` | `13.60 µs` | `~104,040 ops/s` |
+| **E2E Pipeline:** `handleMessageCreate` (Unified X video end-to-end) | 1,000 | `20.30 µs` | `29.50 µs` | `~49,254 ops/s` |
+| **OG HTTP Server:** `Bun.serve` `GET /v/:id` (HTTP loopback penuh) | 400 | `46.95 µs` (`0.05 ms`) | `73.30 µs` (`0.07 ms`) | `~21,299 req/s` |
 
 ---
 
@@ -146,31 +157,34 @@ bun run test:coverage
 ```
 
 ### Hasil Test Coverage Terakhir
-Diukur langsung via `bun test --coverage` (**97/97 tests passed, 0 failed, 421 assertions**):
+Diukur langsung via `bun test --coverage` (**135/135 tests passed, 0 failed, 553 assertions**):
 
 | File | % Funcs | % Lines |
 | :--- | ---: | ---: |
-| **All files** | **90.77%** | **93.91%** |
-| `src/bot/formatter.ts` | 100.00% | 92.54% |
-| `src/bot/handler.ts` | 75.00% | 96.00% |
+| **All files** | **95.22%** | **96.13%** |
+| `src/bot/formatter.ts` | 100.00% | 92.58% |
+| `src/bot/handler.ts` | 75.00% | 100.00% |
 | `src/config.ts` | 100.00% | 97.37% |
-| `src/extractors/facebook.ts` | 100.00% | 92.75% |
+| `src/extractors/facebook.ts` | 100.00% | 96.15% |
 | `src/extractors/index.ts` | 100.00% | 100.00% |
-| `src/extractors/instagram.ts` | 80.00% | 87.81% |
-| `src/extractors/tiktok.ts` | 85.71% | 96.06% |
-| `src/extractors/x.ts` | 87.50% | 97.16% |
-| `src/extractors/youtube.ts` | 88.89% | 91.79% |
+| `src/extractors/instagram.ts` | 100.00% | 91.72% |
+| `src/extractors/tiktok.ts` | 100.00% | 95.83% |
+| `src/extractors/x.ts` | 100.00% | 97.95% |
+| `src/extractors/youtube.ts` | 100.00% | 92.20% |
 | `src/server/og-server.ts` | 100.00% | 100.00% |
 | `src/utils/cache.ts` | 100.00% | 100.00% |
-| `src/utils/circuit-breaker.ts` | 100.00% | 100.00% |
+| `src/utils/circuit-breaker.ts` | 100.00% | 96.55% |
 | `src/utils/cookies.ts` | 100.00% | 86.67% |
 | `src/utils/format.ts` | 100.00% | 100.00% |
-| `src/utils/gallerydl-fallback.ts` | 80.00% | 77.57% |
+| `src/utils/gallerydl-fallback.ts` | 80.00% | 93.88% |
 | `src/utils/html.ts` | 100.00% | 100.00% |
-| `src/utils/proxy-verifier.ts` | 83.33% | 96.83% |
-| `src/utils/redirect.ts` | 60.00% | 88.46% |
-| `src/utils/url-router.ts` | 100.00% | 98.53% |
-| `src/utils/ytdlp-fallback.ts` | 75.00% | 78.74% |
+| `src/utils/http.ts` | 100.00% | 100.00% |
+| `src/utils/meta-fallback.ts` | 100.00% | 96.77% |
+| `src/utils/proxy-verifier.ts` | 80.00% | 96.03% |
+| `src/utils/redirect.ts` | 100.00% | 98.04% |
+| `src/utils/spawn.ts` | 100.00% | 87.50% |
+| `src/utils/url-router.ts` | 100.00% | 98.54% |
+| `src/utils/ytdlp-fallback.ts` | 75.00% | 93.28% |
 
 ---
 
@@ -203,8 +217,11 @@ src/
     ├── format.ts                # Compact engagement counter formatter (1.2K, 2.5M)
     ├── gallerydl-fallback.ts    # Queued metadata-only gallery-dl safety net
     ├── html.ts                  # Safe OpenGraph HTML renderer
-    ├── proxy-verifier.ts        # Verifikasi proxy + host cooldown
+    ├── http.ts                  # Shared AbortController timeout helper
+    ├── meta-fallback.ts         # Shared Meta CLI fallback + circuit breaker runner
+    ├── proxy-verifier.ts        # Hedged proxy verifier (64 KB RAM cap + cooldown)
     ├── redirect.ts              # Lightweight redirect resolver (zero body read)
+    ├── spawn.ts                 # Shared Bun.spawn runner with SIGKILL timeout
     ├── url-router.ts            # Regex URL detector & tracking cleaner
     └── ytdlp-fallback.ts        # Queued metadata-only yt-dlp safety net
 tests/                           # Unit, integration & static benchmark suite (bun:test)

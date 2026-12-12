@@ -1,6 +1,7 @@
 import type { DetectedLink, ExtractedPost, FetchLike } from "../types";
 import type { CircuitBreaker } from "../utils/circuit-breaker";
 import type { GalleryDlExtractor } from "../utils/gallerydl-fallback";
+import { runMetaCliFallback } from "../utils/meta-fallback";
 import type { ProxyVerifier } from "../utils/proxy-verifier";
 import { resolveRedirectUrl } from "../utils/redirect";
 import { detectLinks } from "../utils/url-router";
@@ -70,10 +71,6 @@ export async function extractFacebookPost(
   }
 
   // 2. Safety Net: Metadata-only CLI extractors guarded by Circuit Breaker
-  if (deps.circuitBreaker.isOpen("meta")) {
-    return null;
-  }
-
   const isVideoLike =
     /\/(reel|reels|videos|watch)\b/i.test(canonicalUrl) ||
     /\/video\.php\b/i.test(canonicalUrl) ||
@@ -81,31 +78,5 @@ export async function extractFacebookPost(
     effectiveKind === "reel" ||
     effectiveKind === "video";
 
-  let result: ExtractedPost | null = null;
-  if (isVideoLike) {
-    if (deps.ytdlp) {
-      result = await deps.ytdlp.extract("facebook", canonicalUrl, link.spoiler);
-    }
-    if (!result && deps.gallerydl) {
-      result = await deps.gallerydl.extract("facebook", canonicalUrl, link.spoiler);
-    }
-  } else {
-    if (deps.gallerydl) {
-      result = await deps.gallerydl.extract("facebook", canonicalUrl, link.spoiler);
-    }
-    if (!result && deps.ytdlp) {
-      result = await deps.ytdlp.extract("facebook", canonicalUrl, link.spoiler);
-    }
-  }
-
-  if (result) {
-    deps.circuitBreaker.recordSuccess("meta");
-    return result;
-  }
-
-  if (deps.ytdlp || deps.gallerydl) {
-    deps.circuitBreaker.recordFailure("meta");
-  }
-
-  return null;
+  return runMetaCliFallback("facebook", canonicalUrl, link.spoiler, isVideoLike, deps);
 }

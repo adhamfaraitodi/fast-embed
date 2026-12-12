@@ -1,5 +1,6 @@
 import type { DetectedLink, ExtractedPost, FetchLike, MediaItem } from "../types";
 import { formatCompactCount } from "../utils/format";
+import { withTimeoutSignal } from "../utils/http";
 import type { ProxyVerifier } from "../utils/proxy-verifier";
 import { resolveRedirectUrl } from "../utils/redirect";
 import type { YtDlpExtractor } from "../utils/ytdlp-fallback";
@@ -33,17 +34,6 @@ export interface TikTokExtractorDeps {
   ytdlp?: YtDlpExtractor;
 }
 
-export async function resolveTikTokRedirect(
-  shortUrl: string,
-  options: { fetchImpl?: FetchLike; timeoutMs: number }
-): Promise<string> {
-  return resolveRedirectUrl(shortUrl, {
-    fetchImpl: options.fetchImpl,
-    timeoutMs: options.timeoutMs,
-    allowedHostSuffix: "tiktok.com",
-  });
-}
-
 function buildTikTokProxyCandidates(canonicalUrl: string): string[] {
   try {
     const parsed = new URL(canonicalUrl);
@@ -66,26 +56,23 @@ async function fetchTikWm(
   timeoutMs: number,
   fetchImpl: FetchLike
 ): Promise<TikWmResponse | null> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
   try {
-    const apiUrl = `https://www.tikwm.com/api/?url=${encodeURIComponent(canonicalUrl)}`;
-    const res = await fetchImpl(apiUrl, {
-      method: "GET",
-      signal: controller.signal,
-      headers: {
-        "User-Agent": "fast-embed/0.1",
-        Accept: "application/json",
-      },
+    return await withTimeoutSignal(timeoutMs, async (signal) => {
+      const apiUrl = `https://www.tikwm.com/api/?url=${encodeURIComponent(canonicalUrl)}`;
+      const res = await fetchImpl(apiUrl, {
+        method: "GET",
+        signal,
+        headers: {
+          "User-Agent": "fast-embed/0.1",
+          Accept: "application/json",
+        },
+      });
+      if (!res.ok) return null;
+      const json = (await res.json()) as TikWmResponse;
+      return json.code === 0 && json.data ? json : null;
     });
-    if (!res.ok) return null;
-    const json = (await res.json()) as TikWmResponse;
-    return json.code === 0 && json.data ? json : null;
   } catch {
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -96,9 +83,10 @@ export async function extractTikTokPost(
   const fetchImpl = deps.fetchImpl ?? fetch;
 
   const canonicalUrl = link.isShortLink
-    ? await resolveTikTokRedirect(link.cleanUrl, {
+    ? await resolveRedirectUrl(link.cleanUrl, {
         fetchImpl,
         timeoutMs: deps.timeoutMs,
+        allowedHostSuffix: "tiktok.com",
       })
     : link.cleanUrl;
 
@@ -161,6 +149,7 @@ export async function extractTikTokPost(
             thumbnailUrl: data.origin_cover ?? data.cover,
             durationSec: data.duration,
             sizeBytes,
+            oversized: oversizedVideo || undefined,
           },
         ],
         oversizedVideo,

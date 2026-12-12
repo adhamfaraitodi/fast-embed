@@ -594,4 +594,64 @@ describe("detectLinks", () => {
     const links = detectLinks(content);
     expect(links).toHaveLength(1);
   });
+
+  test("short-circuits plain text without scheme", () => {
+    expect(detectLinks("just chatting about x.com and tiktok.com without links")).toEqual([]);
+    expect(detectLinks("")).toEqual([]);
+  });
+
+  test("strips trailing sentence punctuation from detected URLs", () => {
+    expect(detectLinks("look at https://www.instagram.com/p/ABC123.")).toEqual([
+      expect.objectContaining({
+        platform: "instagram",
+        cleanUrl: "https://www.instagram.com/p/ABC123/",
+      }),
+    ]);
+
+    expect(detectLinks("check https://vt.tiktok.com/ZSj99999!, cool")).toEqual([
+      expect.objectContaining({
+        platform: "tiktok",
+        cleanUrl: "https://vt.tiktok.com/ZSj99999/",
+      }),
+    ]);
+
+    expect(detectLinks("post https://www.facebook.com/myPage/posts/123456789.")).toEqual([
+      expect.objectContaining({
+        platform: "facebook",
+        cleanUrl: "https://www.facebook.com/myPage/posts/123456789",
+      }),
+    ]);
+
+    expect(detectLinks("watch https://www.facebook.com/watch/?v=987654321?")).toEqual([
+      expect.objectContaining({
+        platform: "facebook",
+        cleanUrl: "https://www.facebook.com/watch/?v=987654321",
+      }),
+    ]);
+
+    expect(detectLinks("see https://x.com/alice/status/12345; next: https://x.com/bob/status/67890:")).toEqual([
+      expect.objectContaining({
+        platform: "x",
+        cleanUrl: "https://x.com/alice/status/12345",
+      }),
+      expect.objectContaining({
+        platform: "x",
+        cleanUrl: "https://x.com/bob/status/67890",
+      }),
+    ]);
+  });
+
+  test("preserves spoiler detection when URL has trailing punctuation inside spoiler tags", () => {
+    const links = detectLinks("||https://vt.tiktok.com/ZSj99999!||");
+    expect(links).toHaveLength(1);
+    expect(links[0]).toMatchObject({
+      platform: "tiktok",
+      spoiler: true,
+      cleanUrl: "https://vt.tiktok.com/ZSj99999/",
+    });
+  });
+
+  test("keeps angle-bracket suppression when URL ends with punctuation inside brackets", () => {
+    expect(detectLinks("<https://x.com/alice/status/12345.>")).toEqual([]);
+  });
 });

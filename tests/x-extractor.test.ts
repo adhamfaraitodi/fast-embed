@@ -264,7 +264,60 @@ describe("extractXPost", () => {
     });
 
     expect(post?.oversizedVideo).toBe(true);
+    expect(post?.media[0]?.oversized).toBe(true);
     expect(post?.media[0]?.sizeBytes).toBeGreaterThan(50 * 1024 * 1024);
+  });
+
+  test("marks oversized per-item on multi-video tweets so playable clips are not blocked", async () => {
+    const mockFetch: FetchLike = async () =>
+      Response.json({
+        code: 200,
+        tweet: {
+          url: "https://x.com/mixed/status/100",
+          text: "Short clip + huge clip",
+          author: { name: "Mixed", screen_name: "mixed" },
+          media: {
+            videos: [
+              {
+                url: "https://video.twimg.com/small.mp4",
+                duration: 20,
+                type: "video",
+                variants: [
+                  {
+                    url: "https://video.twimg.com/small.mp4",
+                    bitrate: 2_000_000,
+                    content_type: "video/mp4",
+                  },
+                ],
+              },
+              {
+                url: "https://video.twimg.com/huge.mp4",
+                duration: 900,
+                type: "video",
+                variants: [
+                  {
+                    url: "https://video.twimg.com/huge.mp4",
+                    bitrate: 800_000,
+                    content_type: "video/mp4",
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      });
+
+    const post = await extractXPost(sampleXLink, {
+      fetchImpl: mockFetch,
+      timeoutMs: 1000,
+      maxVideoSizeBytes: 50 * 1024 * 1024,
+      proxyVerifier: new ProxyVerifier({ fetchImpl: mockFetch }),
+    });
+
+    expect(post?.media).toHaveLength(2);
+    expect(post?.media[0]?.oversized).toBeFalsy();
+    expect(post?.media[1]?.oversized).toBe(true);
+    expect(post?.oversizedVideo).toBeFalsy();
   });
 
   test("falls back to verified fixupx/vxtwitter proxy when JSON API fails", async () => {

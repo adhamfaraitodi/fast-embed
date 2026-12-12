@@ -632,15 +632,21 @@ function parseFacebookUrl(url: URL, rawUrl: string, spoiler: boolean): DetectedL
 }
 
 export function detectLinks(content: string): DetectedLink[] {
+  if (!content.includes("://")) return [];
+
   const results: DetectedLink[] = [];
   const seen = new Set<string>();
 
   for (const match of content.matchAll(URL_TOKEN_REGEX)) {
-    const rawUrl = match[0];
+    const rawMatch = match[0];
     const start = match.index ?? 0;
-    const end = start + rawUrl.length;
+    const rawEnd = start + rawMatch.length;
 
-    if (isWrappedInAngleBrackets(content, start, end)) continue;
+    if (isWrappedInAngleBrackets(content, start, rawEnd)) continue;
+
+    const rawUrl = rawMatch.replace(/[.,!?;:]+$/, "");
+    if (!rawUrl) continue;
+    const end = start + rawUrl.length;
 
     let parsed: URL;
     try {

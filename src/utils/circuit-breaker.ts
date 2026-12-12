@@ -36,7 +36,12 @@ export class CircuitBreaker {
   }
 
   recordFailure(key: string): void {
-    const state = this.states.get(key) ?? { failures: 0, openUntil: 0 };
+    let state = this.states.get(key);
+    if (state && state.openUntil > 0) {
+      if (Date.now() < state.openUntil) return;
+      state = { failures: 0, openUntil: 0 };
+    }
+    state ??= { failures: 0, openUntil: 0 };
     state.failures += 1;
 
     if (state.failures >= this.threshold) {

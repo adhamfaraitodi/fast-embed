@@ -260,6 +260,89 @@ describe("buildReplyPayload", () => {
     expect(normalPayload.content).toBe("[↳](https://fixupx.com/a/status/1) [X](<https://x.com/a/status/1>)");
     expect(spoilerPayload.content).toContain("||https://fixupx.com/a/status/1||");
   });
+
+  test("plays playable clip and excludes oversized clip in multi-video post", () => {
+    const cache = new OgCache({ max: 10, ttlMs: 60_000 });
+    const post: ExtractedPost = {
+      platform: "x",
+      source: "api",
+      originalUrl: "https://x.com/multi/status/101",
+      canonicalUrl: "https://x.com/multi/status/101",
+      authorName: "Multi",
+      authorHandle: "multi",
+      caption: "Two clips",
+      media: [
+        {
+          type: "video",
+          url: "https://video.twimg.com/clip1-small.mp4",
+          sizeBytes: 5 * 1024 * 1024,
+        },
+        {
+          type: "video",
+          url: "https://video.twimg.com/clip2-huge.mp4",
+          sizeBytes: 80 * 1024 * 1024,
+          oversized: true,
+        },
+      ],
+      spoiler: false,
+    };
+
+    const payload = buildReplyPayload(post, {
+      cache,
+      publicUrl: "https://fast-embed.up.railway.app",
+    });
+
+    expect(payload.flags).toBe(MessageFlags.IsComponentsV2);
+    expect(payload.allowedMentions).toEqual({ parse: [], repliedUser: false });
+    const json = JSON.stringify(payload.components?.[0]);
+    expect(json).toContain("https://video.twimg.com/clip1-small.mp4");
+    expect(json).not.toContain("https://video.twimg.com/clip2-huge.mp4");
+    expect(json).not.toContain("Video terlalu besar");
+  });
+
+  test("renders Smart Size Guard using first oversized clip when all clips are oversized", () => {
+    const cache = new OgCache({ max: 10, ttlMs: 60_000 });
+    const post: ExtractedPost = {
+      platform: "x",
+      source: "api",
+      originalUrl: "https://x.com/multi/status/102",
+      canonicalUrl: "https://x.com/multi/status/102",
+      authorName: "MultiHuge",
+      media: [
+        {
+          type: "video",
+          url: "https://video.twimg.com/clip1-60mb.mp4",
+          thumbnailUrl: "https://pbs.twimg.com/thumb1.jpg",
+          durationSec: 125,
+          sizeBytes: 60 * 1024 * 1024,
+          oversized: true,
+        },
+        {
+          type: "video",
+          url: "https://video.twimg.com/clip2-80mb.mp4",
+          thumbnailUrl: "https://pbs.twimg.com/thumb2.jpg",
+          durationSec: 240,
+          sizeBytes: 80 * 1024 * 1024,
+          oversized: true,
+        },
+      ],
+      spoiler: false,
+    };
+
+    const payload = buildReplyPayload(post, {
+      cache,
+      publicUrl: "https://fast-embed.up.railway.app",
+    });
+
+    expect(payload.flags).toBe(MessageFlags.IsComponentsV2);
+    expect(payload.allowedMentions).toEqual({ parse: [], repliedUser: false });
+    const json = JSON.stringify(payload.components?.[0]);
+    expect(json).toContain("Video terlalu besar");
+    expect(json).toContain("60.0 MB");
+    expect(json).toContain("2:05");
+    expect(json).toContain("https://pbs.twimg.com/thumb1.jpg");
+    expect(json).not.toContain("https://pbs.twimg.com/thumb2.jpg");
+  });
 });
 
 describe("handleMessageCreate", () => {
@@ -560,5 +643,97 @@ describe("handleMessageCreate", () => {
     ).resolves.toBeUndefined();
 
     expect(replied).toBe(true);
+  });
+
+  test("continues replying to second link and calls suppressEmbeds when first reply rejects", async () => {
+    const replies: Array<{ flags?: number; components?: unknown[] }> = [];
+    let attempt = 0;
+    let suppressCalls = 0;
+    let suppressedFlag = false;
+
+    const userMsg: MinimalMessage = {
+      author: { bot: false },
+      content: "https://x.com/dev/status/101 https://x.com/dev/status/102",
+      reply: async (options) => {
+        attempt++;
+        if (attempt === 1) {
+          throw new Error("Missing Permissions");
+        }
+        replies.push(options as { flags?: number; components?: unknown[] });
+      },
+      suppressEmbeds: async (flag) => {
+        suppressCalls++;
+        suppressedFlag = flag;
+      },
+    };
+
+    const mockFetch: FetchLike = async (input) => {
+      const id = String(input).includes("101") ? "101" : "102";
+      return Response.json({
+        code: 200,
+        tweet: {
+          text: `Post ${id}`,
+          author: { name: "Dev", screen_name: "dev" },
+          media: { photos: [{ url: `https://pbs.twimg.com/${id}.jpg` }] },
+        },
+      });
+    };
+
+    const cache = new OgCache({ max: 10, ttlMs: 60_000 });
+    await expect(
+      handleMessageCreate(userMsg, {
+        cache,
+        publicUrl: "https://fast-embed.up.railway.app",
+        fetchImpl: mockFetch,
+        fetchTimeoutMs: 1000,
+        maxVideoSizeBytes: 50 * 1024 * 1024,
+        proxyVerifier: new ProxyVerifier({ fetchImpl: mockFetch }),
+      })
+    ).resolves.toBeUndefined();
+
+    expect(attempt).toBe(2);
+    expect(replies).toHaveLength(1);
+    expect(JSON.stringify(replies[0]?.components?.[0])).toContain("Post 102");
+    expect(suppressCalls).toBe(1);
+    expect(suppressedFlag).toBe(true);
+  });
+
+  test("does not throw and skips suppressEmbeds when the only reply rejects", async () => {
+    let suppressCalls = 0;
+
+    const userMsg: MinimalMessage = {
+      author: { bot: false },
+      content: "https://x.com/dev/status/103",
+      reply: async () => {
+        throw new Error("Missing Permissions");
+      },
+      suppressEmbeds: async () => {
+        suppressCalls++;
+      },
+    };
+
+    const mockFetch: FetchLike = async () =>
+      Response.json({
+        code: 200,
+        tweet: {
+          text: "Only post",
+          author: { name: "Dev", screen_name: "dev" },
+          media: { photos: [{ url: "https://pbs.twimg.com/103.jpg" }] },
+        },
+      });
+
+    const cache = new OgCache({ max: 10, ttlMs: 60_000 });
+    await expect(
+      handleMessageCreate(userMsg, {
+        cache,
+        publicUrl: "https://fast-embed.up.railway.app",
+        fetchImpl: mockFetch,
+        fetchTimeoutMs: 1000,
+        maxVideoSizeBytes: 50 * 1024 * 1024,
+        proxyVerifier: new ProxyVerifier({ fetchImpl: mockFetch }),
+      })
+    ).resolves.toBeUndefined();
+
+    expect(suppressCalls).toBe(0);
   });
 });

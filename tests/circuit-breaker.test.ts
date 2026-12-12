@@ -44,4 +44,29 @@ describe("CircuitBreaker", () => {
     await Bun.sleep(45);
     expect(cb.isOpen("meta")).toBe(false);
   });
+
+  test("ignores failures while open without extending cooldown or re-firing onTrip", async () => {
+    let tripCalls = 0;
+    const cb = new CircuitBreaker({
+      threshold: 2,
+      cooldownMs: 80,
+      onTrip: () => {
+        tripCalls += 1;
+      },
+    });
+
+    cb.recordFailure("meta");
+    cb.recordFailure("meta");
+    expect(cb.isOpen("meta")).toBe(true);
+    expect(tripCalls).toBe(1);
+
+    await Bun.sleep(30);
+    cb.recordFailure("meta");
+    cb.recordFailure("meta");
+    cb.recordFailure("meta");
+    expect(tripCalls).toBe(1);
+
+    await Bun.sleep(70);
+    expect(cb.isOpen("meta")).toBe(false);
+  });
 });

@@ -1,5 +1,8 @@
 import PQueue from "p-queue";
 import type { ExtractedPost, Platform } from "../types";
+import { spawnWithTimeout, type CommandResult, type CommandRunner } from "./spawn";
+
+export type { CommandResult, CommandRunner } from "./spawn";
 
 export interface YtDlpFormat {
   url?: string;
@@ -35,14 +38,6 @@ export interface SelectedVideoFormat {
   height?: number;
   sizeBytes?: number;
 }
-
-export interface CommandResult {
-  exitCode: number;
-  stdout: string;
-  stderr: string;
-}
-
-export type CommandRunner = (args: string[], timeoutMs: number) => Promise<CommandResult>;
 
 export function selectProgressiveMp4(
   info: YtDlpJson,
@@ -95,61 +90,49 @@ export function selectProgressiveMp4(
   return null;
 }
 
-async function defaultBunRunner(args: string[], timeoutMs: number): Promise<CommandResult> {
-  const proc = Bun.spawn(["yt-dlp", ...args], {
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-
-  const timeout = setTimeout(() => {
-    try {
-      proc.kill();
-    } catch {
-      // ignore if already exited
-    }
-  }, timeoutMs);
-
-  try {
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ]);
-    return { exitCode, stdout, stderr };
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
 export interface YtDlpExtractorOptions {
   concurrency: number;
   timeoutMs: number;
   maxVideoSizeBytes: number;
   cookiesPath?: string | null;
   runCommand?: CommandRunner;
+  queue?: PQueue;
+  maxPending?: number;
 }
 
 export class YtDlpExtractor {
   private readonly queue: PQueue;
+  private readonly maxPending: number;
   private readonly timeoutMs: number;
   private readonly maxVideoSizeBytes: number;
   private readonly cookiesPath: string | null;
   private readonly runCommand: CommandRunner;
 
   constructor(options: YtDlpExtractorOptions) {
-    this.queue = new PQueue({ concurrency: options.concurrency });
+    this.queue = options.queue ?? new PQueue({ concurrency: options.concurrency });
+    this.maxPending = options.maxPending ?? 10;
     this.timeoutMs = options.timeoutMs;
     this.maxVideoSizeBytes = options.maxVideoSizeBytes;
     this.cookiesPath = options.cookiesPath ?? null;
-    this.runCommand = options.runCommand ?? defaultBunRunner;
+    this.runCommand =
+      options.runCommand ?? ((args, timeoutMs) => spawnWithTimeout("yt-dlp", args, timeoutMs));
   }
 
   async extract(
     platform: Platform,
     url: string,
-    spoiler: boolean
+    spoiler: boolean,
+    options?: { shouldSkip?: () => boolean; onAttempt?: () => void }
   ): Promise<ExtractedPost | null> {
+    if (options?.shouldSkip?.() || this.queue.size >= this.maxPending) {
+      return null;
+    }
+
     const result = await this.queue.add(async (): Promise<ExtractedPost | null> => {
+      if (options?.shouldSkip?.()) {
+        return null;
+      }
+      options?.onAttempt?.();
       const args = [
         "--dump-json",
         "--no-download",
@@ -204,6 +187,7 @@ export class YtDlpExtractor {
             height: selected.height,
             durationSec: info.duration,
             sizeBytes: selected.sizeBytes,
+            oversized: oversized || undefined,
           },
         ],
         oversizedVideo: oversized,

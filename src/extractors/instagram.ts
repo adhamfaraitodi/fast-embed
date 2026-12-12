@@ -2,6 +2,8 @@ import type { DetectedLink, ExtractedPost, FetchLike, MediaItem } from "../types
 import type { CircuitBreaker } from "../utils/circuit-breaker";
 import { formatCompactCount } from "../utils/format";
 import type { GalleryDlExtractor } from "../utils/gallerydl-fallback";
+import { withTimeoutSignal } from "../utils/http";
+import { runMetaCliFallback } from "../utils/meta-fallback";
 import type { ProxyVerifier } from "../utils/proxy-verifier";
 import { resolveRedirectUrl } from "../utils/redirect";
 import { detectLinks } from "../utils/url-router";
@@ -75,11 +77,11 @@ function decodeHtmlEntities(input: string): string {
   return input
     .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => {
       const cp = Number.parseInt(hex, 16);
-      return Number.isFinite(cp) ? String.fromCodePoint(cp) : _;
+      return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : _;
     })
     .replace(/&#(\d+);/g, (_, dec: string) => {
       const cp = Number.parseInt(dec, 10);
-      return Number.isFinite(cp) ? String.fromCodePoint(cp) : _;
+      return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : _;
     })
     .replace(/&quot;/g, '"')
     .replace(/&#39;|&apos;/g, "'")
@@ -166,8 +168,8 @@ function findPolarisMediaNode(root: unknown, shortcode?: string): PolarisMediaNo
       }
     }
 
-    for (const value of Object.values(record)) {
-      const found = walk(value);
+    for (const key in record) {
+      const found = walk(record[key]);
       if (found) return found;
     }
     return null;
@@ -330,26 +332,23 @@ async function fetchHtmlWithTimeout(
   timeoutMs: number,
   fetchImpl: FetchLike
 ): Promise<string | null> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
   try {
-    const res = await fetchImpl(url, {
-      method: "GET",
-      redirect: "follow",
-      signal: controller.signal,
-      headers: {
-        "User-Agent": userAgent,
-        Accept: "text/html,application/xhtml+xml",
-        "Accept-Language": "en-US,en;q=0.9",
-      },
+    return await withTimeoutSignal(timeoutMs, async (signal) => {
+      const res = await fetchImpl(url, {
+        method: "GET",
+        redirect: "follow",
+        signal,
+        headers: {
+          "User-Agent": userAgent,
+          Accept: "text/html,application/xhtml+xml",
+          "Accept-Language": "en-US,en;q=0.9",
+        },
+      });
+      if (!res.ok) return null;
+      return res.text();
     });
-    if (!res.ok) return null;
-    return await res.text();
   } catch {
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -459,40 +458,10 @@ export async function extractInstagramPost(
   }
 
   // 3. Safety Net: Metadata-only CLI extractors guarded by Circuit Breaker
-  if (deps.circuitBreaker.isOpen("meta")) {
-    return null;
-  }
-
   const isReelOrVideo =
     /\/(reel|reels|tv|clips)\//i.test(canonicalUrl) ||
     effectiveKind === "reel" ||
     effectiveKind === "video";
-  let result: ExtractedPost | null = null;
 
-  if (isReelOrVideo) {
-    if (deps.ytdlp) {
-      result = await deps.ytdlp.extract("instagram", canonicalUrl, link.spoiler);
-    }
-    if (!result && deps.gallerydl) {
-      result = await deps.gallerydl.extract("instagram", canonicalUrl, link.spoiler);
-    }
-  } else {
-    if (deps.gallerydl) {
-      result = await deps.gallerydl.extract("instagram", canonicalUrl, link.spoiler);
-    }
-    if (!result && deps.ytdlp) {
-      result = await deps.ytdlp.extract("instagram", canonicalUrl, link.spoiler);
-    }
-  }
-
-  if (result) {
-    deps.circuitBreaker.recordSuccess("meta");
-    return result;
-  }
-
-  if (deps.ytdlp || deps.gallerydl) {
-    deps.circuitBreaker.recordFailure("meta");
-  }
-
-  return null;
+  return runMetaCliFallback("instagram", canonicalUrl, link.spoiler, isReelOrVideo, deps);
 }

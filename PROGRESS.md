@@ -95,3 +95,24 @@
 - [x] **Unwrapping Redirect Login Wall Meta (`src/utils/redirect.ts`):**
   - Menyelamatkan URL asli post/video/reel saat short link (`/share/...`, `fb.watch/...`) di-redirect Meta ke `/login(.php)?next=...` atau `/accounts/login/?next=...` pada IP server cloud, serta menormalisasi ulang URL hasil redirect sebelum ekstraksi.
 - [x] Verifikasi penuh: `bun run typecheck` (0 errors) & `bun run test:coverage` (**97/97 tests passed, 421 assertions, 90.77% func / 93.91% line coverage**).
+
+---
+
+## Sprint 7: Code Audit Hardening, Performance & Lean Refactor — ✅ Completed
+- [x] **Perlindungan Burst, Circuit Breaker & Bounded CLI Queue (`src/utils/circuit-breaker.ts`, `src/utils/spawn.ts`, `src/utils/ytdlp-fallback.ts`, `src/utils/gallerydl-fallback.ts`, `src/utils/meta-fallback.ts`, `src/index.ts`):**
+  - Menyatukan `yt-dlp` dan `gallery-dl` ke dalam **satu `PQueue` bersama** (`concurrency = YTDLP_CONCURRENCY`) dengan batas antrean `maxPending = 10` (mencegah lonjakan 4 proses Python bersamaan & OOM di Railway).
+  - Menambahkan re-check `circuitBreaker.isOpen("meta")` tepat sebelum spawn di dalam antrean serta `recordFailure` idempoten saat breaker sudah terbuka (tidak lagi memperpanjang cooldown atau spam `onTrip`).
+  - Memastikan proses CLI yang hang saat timeout dihentikan paksa dengan `SIGKILL` via helper bersama `spawnWithTimeout()` (`src/utils/spawn.ts`) sehingga slot antrean tidak pernah terkunci permanen.
+- [x] **Hardening RAM & Kecepatan Verifikasi Proxy (`src/utils/proxy-verifier.ts`, `src/utils/http.ts`, `src/utils/redirect.ts`):**
+  - Menolak response biner/media non-teks (`video/*`, `image/*`, `application/octet-stream`) dan membatasi pembacaan HTML maksimal `64 KB` via streaming reader (`reader.cancel()`) agar jaminan Zero-Storage / low-RAM tetap terjaga bila proxy me-redirect ke media langsung.
+  - Menambahkan *hedged verification* (`hedgeDelayMs = 600ms`) untuk memangkas latensi worst-case proxy lambat hingga ~2–3x lebih cepat sambil tetap menjaga nol request tambahan saat proxy utama sehat.
+- [x] **Short-TTL Extraction Cache & In-Flight Deduplication (`src/extractors/index.ts`, `src/index.ts`):**
+  - Menambahkan `ExtractionCache` (LRU 500 item, TTL 5 menit + in-flight coalescing berdasarkan `cleanUrl`) sehingga link viral yang dibagikan berulang atau bersamaan cukup diambil sekali sambil mempertahankan flag `spoiler` masing-masing pesan.
+- [x] **Perbaikan Edge-Case Chat, Multi-Video & Instagram Entities (`src/utils/url-router.ts`, `src/extractors/x.ts`, `src/extractors/instagram.ts`, `src/bot/formatter.ts`, `src/types.ts`):**
+  - Memangkas tanda baca akhir kalimat (`. , ! ? ; :`) di `detectLinks` sambil menjaga `<url>` dan `||url||`, serta menambahkan fast-path `if (!content.includes("://")) return []` untuk pesan chat biasa.
+  - Memindahkan status `oversized` ke level per-`MediaItem` agar tweet multi-video dengan satu klip besar tetap memutar klip kecil lainnya dengan ukuran yang akurat.
+  - Menambahkan guard rentang Unicode `0 <= cp <= 0x10ffff` pada `decodeHtmlEntities` di extractor Instagram agar entitas numerik invalid tidak memicu `RangeError`.
+- [x] **OG Server & Lean Refactor (`src/utils/cache.ts`, `src/server/og-server.ts`, `src/utils/http.ts`, `src/extractors/tiktok.ts`, `src/extractors/youtube.ts`, `src/extractors/facebook.ts`, `src/bot/formatter.ts`):**
+  - Memoisasi HTML OpenGraph di `OgCache.getHtml()` dan melewati rendering pada `HEAD /v/:id` (`cache.has(id)`), meningkatkan throughput `GET /v/:id` loopback ke `~21,299 req/s` (`46.95 µs` avg).
+  - Menghapus duplikasi timeout `AbortController` lintas 6 file via `withTimeoutSignal()`, menghapus duplikasi fallback CLI Meta via `runMetaCliFallback()`, menghapus wrapper pass-through `resolveTikTokRedirect`, serta mengganti `Object.values()` / `.sort()` di walker JSON YouTube & Instagram dengan loop bebas alokasi.
+- [x] Verifikasi penuh: `bun run typecheck` (0 errors), `bun run test:bench` (semua budget lolos), & `bun run test:coverage` (**135/135 tests passed, 553 assertions, 95.22% func / 96.13% line coverage**).

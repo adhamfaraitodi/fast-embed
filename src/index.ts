@@ -1,5 +1,7 @@
+import PQueue from "p-queue";
 import { createDiscordClient } from "./bot/client";
 import { loadConfig } from "./config";
+import { ExtractionCache } from "./extractors";
 import { createOgServer } from "./server/og-server";
 import { OgCache } from "./utils/cache";
 import { CircuitBreaker } from "./utils/circuit-breaker";
@@ -35,8 +37,12 @@ const circuitBreaker = new CircuitBreaker({
   },
 });
 
+const cliQueue = new PQueue({ concurrency: config.ytdlpConcurrency });
+const extractionCache = new ExtractionCache({ max: 500, ttlMs: 5 * 60 * 1000 });
+
 const ytdlp = new YtDlpExtractor({
   concurrency: config.ytdlpConcurrency,
+  queue: cliQueue,
   timeoutMs: config.ytdlpTimeoutMs,
   maxVideoSizeBytes: config.maxVideoSizeBytes,
   cookiesPath,
@@ -44,6 +50,7 @@ const ytdlp = new YtDlpExtractor({
 
 const gallerydl = new GalleryDlExtractor({
   concurrency: config.ytdlpConcurrency,
+  queue: cliQueue,
   timeoutMs: config.ytdlpTimeoutMs,
   cookiesPath,
 });
@@ -69,6 +76,7 @@ if (!config.discordToken) {
     ytdlp,
     gallerydl,
     circuitBreaker,
+    extractionCache,
   });
 
   client.login(config.discordToken).catch((err) => {

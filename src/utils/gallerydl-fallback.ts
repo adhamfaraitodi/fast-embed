@@ -1,6 +1,6 @@
 import PQueue from "p-queue";
 import type { ExtractedPost, MediaItem, Platform } from "../types";
-import type { CommandResult, CommandRunner } from "./ytdlp-fallback";
+import { spawnWithTimeout, type CommandResult, type CommandRunner } from "./spawn";
 
 export interface ParsedGalleryDl {
   authorName?: string;
@@ -79,58 +79,46 @@ export function parseGalleryDlJson(stdout: string): ParsedGalleryDl | null {
   };
 }
 
-async function defaultGalleryDlRunner(args: string[], timeoutMs: number): Promise<CommandResult> {
-  const proc = Bun.spawn(["gallery-dl", ...args], {
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-
-  const timeout = setTimeout(() => {
-    try {
-      proc.kill();
-    } catch {
-      // ignore if already exited
-    }
-  }, timeoutMs);
-
-  try {
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ]);
-    return { exitCode, stdout, stderr };
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
 export interface GalleryDlExtractorOptions {
   concurrency: number;
   timeoutMs: number;
   cookiesPath?: string | null;
   runCommand?: CommandRunner;
+  queue?: PQueue;
+  maxPending?: number;
 }
 
 export class GalleryDlExtractor {
   private readonly queue: PQueue;
+  private readonly maxPending: number;
   private readonly timeoutMs: number;
   private readonly cookiesPath: string | null;
   private readonly runCommand: CommandRunner;
 
   constructor(options: GalleryDlExtractorOptions) {
-    this.queue = new PQueue({ concurrency: options.concurrency });
+    this.queue = options.queue ?? new PQueue({ concurrency: options.concurrency });
+    this.maxPending = options.maxPending ?? 10;
     this.timeoutMs = options.timeoutMs;
     this.cookiesPath = options.cookiesPath ?? null;
-    this.runCommand = options.runCommand ?? defaultGalleryDlRunner;
+    this.runCommand =
+      options.runCommand ?? ((args, timeoutMs) => spawnWithTimeout("gallery-dl", args, timeoutMs));
   }
 
   async extract(
     platform: Platform,
     url: string,
-    spoiler: boolean
+    spoiler: boolean,
+    options?: { shouldSkip?: () => boolean; onAttempt?: () => void }
   ): Promise<ExtractedPost | null> {
+    if (options?.shouldSkip?.() || this.queue.size >= this.maxPending) {
+      return null;
+    }
+
     const result = await this.queue.add(async (): Promise<ExtractedPost | null> => {
+      if (options?.shouldSkip?.()) {
+        return null;
+      }
+      options?.onAttempt?.();
       // --dump-json prints metadata JSON only and never downloads files to disk
       const args = ["--dump-json", "--range", "1-10"];
       if (this.cookiesPath) {

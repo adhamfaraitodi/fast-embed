@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { createOgServer } from "../src/server/og-server";
 import { OgCache } from "../src/utils/cache";
 
@@ -58,5 +58,49 @@ describe("OG Bridge Server", () => {
 
     const notFoundRes = await fetch(`http://127.0.0.1:${server.port}/unknown`);
     expect(notFoundRes.status).toBe(404);
+  });
+
+  test("HEAD /v/:id returns 200 with empty body and text/html without calling getHtml", async () => {
+    const cache = new OgCache({ max: 10, ttlMs: 60_000 });
+    const id = cache.set({
+      platform: "x",
+      title: "Head Test",
+      description: "Fast embed video",
+      originalUrl: "https://x.com/demo/status/100",
+      videoUrl: "https://video.twimg.com/sample.mp4",
+      videoType: "video/mp4",
+      imageUrl: "https://pbs.twimg.com/thumb.jpg",
+      width: 1280,
+      height: 720,
+      siteName: "X",
+      themeColor: "#1DA1F2",
+    });
+
+    const getHtmlSpy = spyOn(cache, "getHtml");
+    server = createOgServer({ port: 0, cache });
+
+    const res = await fetch(`http://127.0.0.1:${server.port}/v/${id}`, { method: "HEAD" });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/html");
+    expect(await res.text()).toBe("");
+    expect(getHtmlSpy).not.toHaveBeenCalled();
+  });
+
+  test("HEAD /v/:id returns 410 Gone for expired entry", async () => {
+    const cache = new OgCache({ max: 10, ttlMs: 30 });
+    const id = cache.set({
+      platform: "x",
+      title: "Expiring Entry",
+      description: "Soon gone",
+      originalUrl: "https://x.com/demo/status/101",
+      siteName: "X",
+      themeColor: "#1DA1F2",
+    });
+
+    server = createOgServer({ port: 0, cache });
+    await Bun.sleep(50);
+
+    const res = await fetch(`http://127.0.0.1:${server.port}/v/${id}`, { method: "HEAD" });
+    expect(res.status).toBe(410);
   });
 });

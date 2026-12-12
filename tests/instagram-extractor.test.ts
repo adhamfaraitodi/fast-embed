@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { extractInstagramPost } from "../src/extractors/instagram";
+import {
+  extractInstagramPost,
+  parseInstagramEmbedNoscriptHtml,
+} from "../src/extractors/instagram";
 import { CircuitBreaker } from "../src/utils/circuit-breaker";
 import { GalleryDlExtractor } from "../src/utils/gallerydl-fallback";
 import { ProxyVerifier } from "../src/utils/proxy-verifier";
@@ -244,6 +247,24 @@ describe("extractInstagramPost", () => {
         url: "https://scontent.cdninstagram.com/v/photo1080.jpg?x=1&y=2",
       },
     ]);
+  });
+
+  test("parseInstagramEmbedNoscriptHtml tolerates out-of-range numeric HTML entities without throwing", () => {
+    const html = `
+      <div class="Embed" data-media-type="GraphImage">
+        <a class="EmbeddedMedia">
+          <img class="EmbeddedMediaImage" src="https://scontent.cdninstagram.com/v/photo.jpg" />
+        </a>
+        <div class="Caption">
+          <a class="CaptionUsername">user</a>Weird &#99999999; and &#x110000; and &#x1F525;
+        </div>
+      </div>
+    `;
+
+    const parsed = parseInstagramEmbedNoscriptHtml(html);
+    expect(parsed).not.toBeNull();
+    expect(parsed?.caption).toBe("Weird &#99999999; and &#x110000; and 🔥");
+    expect(parsed?.media[0]?.url).toBe("https://scontent.cdninstagram.com/v/photo.jpg");
   });
 
   test("Fallback Tier 2: returns verified oginstagram proxy when direct HTML endpoints are unavailable without spawning CLI", async () => {
