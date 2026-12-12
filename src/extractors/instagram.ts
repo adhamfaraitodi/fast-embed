@@ -73,7 +73,7 @@ const NOSCRIPT_USER_AGENT = "curl/8.5.0";
 const APPLICATION_JSON_SCRIPT_REGEX =
   /<script[^>]*type=["']application\/json["'][^>]*>([\s\S]*?)<\/script>/gi;
 
-function decodeHtmlEntities(input: string): string {
+export function decodeHtmlEntities(input: string): string {
   return input
     .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => {
       const cp = Number.parseInt(hex, 16);

@@ -84,7 +84,11 @@ export class ProxyVerifier {
     }
   }
 
-  async verify(url: string, parentSignal?: AbortSignal): Promise<boolean> {
+  async verify(
+    url: string,
+    parentSignal?: AbortSignal,
+    timeoutMs: number = this.timeoutMs
+  ): Promise<boolean> {
     let host: string;
     try {
       host = new URL(url).hostname.toLowerCase();
@@ -98,7 +102,7 @@ export class ProxyVerifier {
 
     try {
       return await withTimeoutSignal(
-        this.timeoutMs,
+        timeoutMs,
         async (signal) => {
           const res = await this.fetchImpl(url, {
             method: "GET",
@@ -141,7 +145,7 @@ export class ProxyVerifier {
     }
   }
 
-  async pickWorkingProxy(candidates: string[]): Promise<string | null> {
+  async pickWorkingProxy(candidates: string[], timeoutMs?: number): Promise<string | null> {
     const active: string[] = [];
     for (const candidate of candidates) {
       let host: string;
@@ -158,7 +162,7 @@ export class ProxyVerifier {
     if (active.length === 0) return null;
     if (active.length === 1) {
       const only = active[0]!;
-      return (await this.verify(only)) ? only : null;
+      return (await this.verify(only, undefined, timeoutMs)) ? only : null;
     }
 
     return new Promise<string | null>((resolve) => {
@@ -191,7 +195,7 @@ export class ProxyVerifier {
           }, this.hedgeDelayMs);
         }
 
-        void this.verify(candidate, controller.signal).then((ok) => {
+        void this.verify(candidate, controller.signal, timeoutMs).then((ok) => {
           if (done) return;
 
           if (ok) {

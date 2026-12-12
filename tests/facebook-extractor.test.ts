@@ -1,38 +1,86 @@
 import { describe, expect, test } from "bun:test";
-import { extractFacebookPost } from "../src/extractors/facebook";
+import { extractFacebookPost, parseFacebookPageHtml } from "../src/extractors/facebook";
+import type { DetectedLink, FetchLike } from "../src/types";
 import { CircuitBreaker } from "../src/utils/circuit-breaker";
 import { GalleryDlExtractor } from "../src/utils/gallerydl-fallback";
 import { ProxyVerifier } from "../src/utils/proxy-verifier";
 import { YtDlpExtractor } from "../src/utils/ytdlp-fallback";
-import type { DetectedLink, FetchLike } from "../src/types";
+
+describe("parseFacebookPageHtml", () => {
+  test("extracts OG metadata, inline JSON photo, author, caption, and creation timestamp", () => {
+    const html = `<!doctype html><html><head>
+      <meta property="og:title" content="esp32 Indonesia | Ijin pamer suhu &amp; PCB | Facebook" />
+      <meta property="og:description" content="Ijin pamer suhu &amp; PCB..." />
+      <meta property="og:url" content="https://www.facebook.com/groups/645206779232295/posts/2883979272021690/" />
+      <meta property="og:image" content="https://scontent.fbcdn.net/og.jpg?a=1&amp;b=2" />
+    </head><body><script type="application/json">{
+      "creation_time":1797043939,
+      "actors":[{"__typename":"User","name":"Mikodemos Ragil"}],
+      "photo_image":{"uri":"https:\\/\\/scontent.fbcdn.net\\/full.jpg?a=1&b=2"},
+      "message":{"text":"Ijin pamer suhu & PCB full text \\u2764"}
+    }</script></body></html>`;
+
+    const parsed = parseFacebookPageHtml(html);
+    expect(parsed.canonicalUrl).toBe(
+      "https://www.facebook.com/groups/645206779232295/posts/2883979272021690/"
+    );
+    expect(parsed.ogImage).toBe("https://scontent.fbcdn.net/og.jpg?a=1&b=2");
+    expect(parsed.photoUrl).toBe("https://scontent.fbcdn.net/full.jpg?a=1&b=2");
+    expect(parsed.authorName).toBe("Mikodemos Ragil");
+    expect(parsed.caption).toBe("Ijin pamer suhu & PCB full text ❤");
+    expect(parsed.createdTimestamp).toBe(1797043939);
+    expect(parsed.videoUrl).toBeUndefined();
+  });
+
+  test("prefers browser_native_hd_url and falls back to browser_native_sd_url", () => {
+    const hdHtml = `<head></head>{"browser_native_sd_url":"https:\\/\\/video.fbcdn.net\\/sd.mp4","browser_native_hd_url":"https:\\/\\/video.fbcdn.net\\/hd.mp4","playable_duration_in_ms":12500}`;
+    const hdParsed = parseFacebookPageHtml(hdHtml);
+    expect(hdParsed.videoUrl).toBe("https://video.fbcdn.net/hd.mp4");
+    expect(hdParsed.durationSec).toBe(12.5);
+
+    const sdHtml = `<head></head>{"browser_native_sd_url":"https:\\/\\/video.fbcdn.net\\/sd.mp4"}`;
+    expect(parseFacebookPageHtml(sdHtml).videoUrl).toBe("https://video.fbcdn.net/sd.mp4");
+  });
+
+  test("returns undefined fields for empty or non-matching HTML", () => {
+    const parsed = parseFacebookPageHtml("<html><head></head><body>nothing</body></html>");
+    expect(parsed.canonicalUrl).toBeUndefined();
+    expect(parsed.videoUrl).toBeUndefined();
+    expect(parsed.photoUrl).toBeUndefined();
+    expect(parsed.ogImage).toBeUndefined();
+    expect(parsed.authorName).toBeUndefined();
+  });
+});
 
 describe("extractFacebookPost", () => {
-  test("resolves fb.watch / /share/r/ short link and picks verified facebed.com proxy (fast path)", async () => {
+  test("extracts share/p group photo post directly in one request without proxy", async () => {
     const shareLink: DetectedLink = {
       platform: "facebook",
-      rawUrl: "https://www.facebook.com/share/r/1A2B3C4D/?mibextid=wwXIfr",
-      cleanUrl: "https://www.facebook.com/share/r/1A2B3C4D/",
-      postId: "1A2B3C4D",
+      rawUrl: "https://www.facebook.com/share/p/1FHA5SPkBS/",
+      cleanUrl: "https://www.facebook.com/share/p/1FHA5SPkBS/",
+      postId: "1FHA5SPkBS",
       kind: "share",
       spoiler: false,
       isShortLink: true,
     };
 
+    const calls: string[] = [];
     const mockFetch: FetchLike = async (input) => {
       const url = String(input);
-      if (url.startsWith("https://www.facebook.com/share/")) {
-        const res = new Response(null, { status: 200 });
+      calls.push(url);
+      if (url === "https://www.facebook.com/share/p/1FHA5SPkBS/") {
+        const html = `<head>
+          <meta property="og:url" content="https://www.facebook.com/groups/645206779232295/posts/2883979272021690/" />
+          <meta property="og:description" content="Ijin pamer suhu..." />
+          <meta property="og:image" content="https://scontent.fbcdn.net/og.jpg" />
+        </head>{"creation_time":1797043939,"actors":[{"name":"Mikodemos Ragil"}],"photo_image":{"uri":"https:\\/\\/scontent.fbcdn.net\\/photo.jpg"},"message":{"text":"Ijin pamer suhu full caption"}}`;
+        const res = new Response(html, { status: 200 });
         Object.defineProperty(res, "url", {
-          value: "https://www.facebook.com/reel/555666777888/?mibextid=track",
+          value: "https://www.facebook.com/groups/645206779232295/permalink/2883979272021690/",
         });
         return res;
       }
-      if (url === "https://facebed.com/reel/555666777888/") {
-        return new Response(`<meta property="og:video" content="https://video.fbcdn.net/v.mp4">`, {
-          status: 200,
-        });
-      }
-      return new Response("fail", { status: 502 });
+      return new Response("unexpected", { status: 500 });
     };
 
     const post = await extractFacebookPost(shareLink, {
@@ -42,12 +90,168 @@ describe("extractFacebookPost", () => {
       circuitBreaker: new CircuitBreaker(),
     });
 
-    expect(post?.source).toBe("proxy");
-    expect(post?.canonicalUrl).toBe("https://www.facebook.com/reel/555666777888/");
-    expect(post?.proxyUrl).toBe("https://facebed.com/reel/555666777888/");
+    expect(calls).toEqual(["https://www.facebook.com/share/p/1FHA5SPkBS/"]);
+    expect(post?.source).toBe("html");
+    expect(post?.canonicalUrl).toBe(
+      "https://www.facebook.com/groups/645206779232295/posts/2883979272021690/"
+    );
+    expect(post?.authorName).toBe("Mikodemos Ragil");
+    expect(post?.caption).toBe("Ijin pamer suhu full caption");
+    expect(post?.createdTimestamp).toBe(1797043939);
+    expect(post?.media).toEqual([{ type: "image", url: "https://scontent.fbcdn.net/photo.jpg" }]);
   });
 
-  test("unwraps Facebook /login/?next= redirect on /share/v/ short links, normalizes mobile watch/live URL, and falls back to fxfacebook.com", async () => {
+  test("extracts direct video mp4 and marks oversized when HEAD exceeds maxVideoSizeBytes", async () => {
+    const videoLink: DetectedLink = {
+      platform: "facebook",
+      rawUrl: "https://www.facebook.com/watch/?v=10155529876156509",
+      cleanUrl: "https://www.facebook.com/watch/?v=10155529876156509",
+      postId: "10155529876156509",
+      kind: "video",
+      spoiler: false,
+      isShortLink: false,
+    };
+
+    const mockFetch: FetchLike = async (input, init) => {
+      const url = String(input);
+      if (url === videoLink.cleanUrl) {
+        const html = `<head>
+          <meta property="og:url" content="https://www.facebook.com/reel/10155529876156509/" />
+          <meta property="og:image" content="https://scontent.fbcdn.net/thumb.jpg" />
+        </head>{"browser_native_hd_url":"https:\\/\\/video.fbcdn.net\\/clip.mp4","playable_duration_in_ms":30000,"creation_time":1477818095,"actors":[{"name":"CNN"}],"message":{"text":"Breaking story"}}`;
+        return new Response(html, { status: 200 });
+      }
+      if (url === "https://video.fbcdn.net/clip.mp4" && init?.method === "HEAD") {
+        return new Response(null, { status: 200, headers: { "content-length": "60000000" } });
+      }
+      return new Response("unexpected", { status: 500 });
+    };
+
+    const post = await extractFacebookPost(videoLink, {
+      fetchImpl: mockFetch,
+      timeoutMs: 1000,
+      maxVideoSizeBytes: 50_000_000,
+      proxyVerifier: new ProxyVerifier({ fetchImpl: mockFetch, timeoutMs: 1000 }),
+      circuitBreaker: new CircuitBreaker(),
+    });
+
+    expect(post?.source).toBe("html");
+    expect(post?.canonicalUrl).toBe("https://www.facebook.com/reel/10155529876156509/");
+    expect(post?.oversizedVideo).toBe(true);
+    expect(post?.media[0]).toEqual({
+      type: "video",
+      url: "https://video.fbcdn.net/clip.mp4",
+      thumbnailUrl: "https://scontent.fbcdn.net/thumb.jpg",
+      durationSec: 30,
+      sizeBytes: 60_000_000,
+      oversized: true,
+    });
+  });
+
+  test("stops streaming early once inline media, caption, and creation_time arrive", async () => {
+    const link: DetectedLink = {
+      platform: "facebook",
+      rawUrl: "https://www.facebook.com/reel/1195289147628387/",
+      cleanUrl: "https://www.facebook.com/reel/1195289147628387/",
+      postId: "1195289147628387",
+      kind: "reel",
+      spoiler: false,
+      isShortLink: false,
+    };
+
+    let chunksPulled = 0;
+    const chunks = [
+      `<head><meta property="og:url" content="https://www.facebook.com/reel/1195289147628387/" /></head>`,
+      `{"browser_native_hd_url":"https:\\/\\/video.fbcdn.net\\/early.mp4","creation_time":1637502609,"message":{"text":"Early stop test"}}`,
+      "x".repeat(200_000),
+      "y".repeat(200_000),
+    ];
+
+    const mockFetch: FetchLike = async (input, init) => {
+      if (init?.method === "HEAD") {
+        return new Response(null, { status: 200, headers: { "content-length": "1000000" } });
+      }
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          const next = chunks[chunksPulled];
+          if (next === undefined) {
+            controller.close();
+            return;
+          }
+          chunksPulled++;
+          controller.enqueue(new TextEncoder().encode(next));
+        },
+      });
+      return new Response(stream, { status: 200 });
+    };
+
+    const post = await extractFacebookPost(link, {
+      fetchImpl: mockFetch,
+      timeoutMs: 1000,
+      proxyVerifier: new ProxyVerifier({ fetchImpl: mockFetch, timeoutMs: 1000 }),
+      circuitBreaker: new CircuitBreaker(),
+    });
+
+    expect(post?.source).toBe("html");
+    expect(post?.media[0]?.url).toBe("https://video.fbcdn.net/early.mp4");
+    expect(chunksPulled).toBeLessThan(chunks.length);
+  });
+
+  test("falls back to facebed.com when video page is degraded (OG only), then OG card if facebed is down", async () => {
+    const reelLink: DetectedLink = {
+      platform: "facebook",
+      rawUrl: "https://www.facebook.com/reel/555666777888/",
+      cleanUrl: "https://www.facebook.com/reel/555666777888/",
+      postId: "555666777888",
+      kind: "reel",
+      spoiler: false,
+      isShortLink: false,
+    };
+
+    const degradedHtml = `<head>
+      <meta property="og:title" content="Degraded Reel" />
+      <meta property="og:url" content="https://www.facebook.com/reel/555666777888/" />
+      <meta property="og:image" content="https://scontent.fbcdn.net/poster.jpg" />
+    </head><body>no inline json</body>`;
+
+    const facebedUpFetch: FetchLike = async (input) => {
+      const url = String(input);
+      if (url === reelLink.cleanUrl) return new Response(degradedHtml, { status: 200 });
+      if (url === "https://facebed.com/reel/555666777888/") {
+        return new Response(`<meta property="og:video" content="https://video.fbcdn.net/v.mp4">`, {
+          status: 200,
+        });
+      }
+      return new Response("fail", { status: 502 });
+    };
+
+    const proxyPost = await extractFacebookPost(reelLink, {
+      fetchImpl: facebedUpFetch,
+      timeoutMs: 1000,
+      proxyVerifier: new ProxyVerifier({ fetchImpl: facebedUpFetch, timeoutMs: 500 }),
+      circuitBreaker: new CircuitBreaker(),
+    });
+    expect(proxyPost?.source).toBe("proxy");
+    expect(proxyPost?.proxyUrl).toBe("https://facebed.com/reel/555666777888/");
+
+    const facebedDownFetch: FetchLike = async (input) => {
+      const url = String(input);
+      if (url === reelLink.cleanUrl) return new Response(degradedHtml, { status: 200 });
+      return new Response("down", { status: 503 });
+    };
+
+    const ogFloorPost = await extractFacebookPost(reelLink, {
+      fetchImpl: facebedDownFetch,
+      timeoutMs: 1000,
+      proxyVerifier: new ProxyVerifier({ fetchImpl: facebedDownFetch, timeoutMs: 500 }),
+      circuitBreaker: new CircuitBreaker(),
+    });
+    expect(ogFloorPost?.source).toBe("html");
+    expect(ogFloorPost?.caption).toBe("Degraded Reel");
+    expect(ogFloorPost?.media).toEqual([{ type: "image", url: "https://scontent.fbcdn.net/poster.jpg" }]);
+  });
+
+  test("unwraps /login.php?next= redirect and falls back to facebed.com", async () => {
     const shareVideoLink: DetectedLink = {
       platform: "facebook",
       rawUrl: "https://fb.watch/v/AbCdEf987/",
@@ -61,14 +265,14 @@ describe("extractFacebookPost", () => {
     const mockFetch: FetchLike = async (input) => {
       const url = String(input);
       if (url === "https://fb.watch/v/AbCdEf987/") {
-        const res = new Response(null, { status: 200 });
+        const res = new Response("login", { status: 200 });
         Object.defineProperty(res, "url", {
           value:
             "https://m.facebook.com/login.php?next=https%3A%2F%2Fm.facebook.com%2Fwatch%2Flive%2F%3Fv%3D9988776655%26mibextid%3Dabc",
         });
         return res;
       }
-      if (url === "https://fxfacebook.com/watch/?v=9988776655") {
+      if (url === "https://facebed.com/watch/?v=9988776655") {
         return new Response(`<meta property="og:video" content="https://video.fbcdn.net/live.mp4">`, {
           status: 200,
         });
@@ -85,10 +289,10 @@ describe("extractFacebookPost", () => {
 
     expect(post?.source).toBe("proxy");
     expect(post?.canonicalUrl).toBe("https://www.facebook.com/watch/?v=9988776655");
-    expect(post?.proxyUrl).toBe("https://fxfacebook.com/watch/?v=9988776655");
+    expect(post?.proxyUrl).toBe("https://facebed.com/watch/?v=9988776655");
   });
 
-  test("preserves original /share/p/ URL when Facebook redirects to bare /login/ without ?next=, and falls back to gallery-dl for photo/group posts", async () => {
+  test("preserves original /share/p/ URL on bare /login/ redirect and falls back to gallery-dl", async () => {
     const sharePostLink: DetectedLink = {
       platform: "facebook",
       rawUrl: "https://www.facebook.com/share/p/5P6Q7R/",
@@ -102,7 +306,7 @@ describe("extractFacebookPost", () => {
     const mockFetch: FetchLike = async (input) => {
       const url = String(input);
       if (url === "https://www.facebook.com/share/p/5P6Q7R/") {
-        const res = new Response(null, { status: 200 });
+        const res = new Response("login", { status: 200 });
         Object.defineProperty(res, "url", {
           value: "https://www.facebook.com/login/",
         });
@@ -137,7 +341,7 @@ describe("extractFacebookPost", () => {
     expect(post?.media).toHaveLength(1);
   });
 
-  test("falls back to yt-dlp metadata-only extraction when Facebook proxies are down and records circuit breaker failure on error", async () => {
+  test("falls back to yt-dlp metadata-only extraction when direct fetch and facebed fail", async () => {
     const watchLink: DetectedLink = {
       platform: "facebook",
       rawUrl: "https://www.facebook.com/watch/?v=99887766",

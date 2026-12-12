@@ -275,4 +275,34 @@ describe("ProxyVerifier", () => {
     expect(picked).toBe("https://primary.example/post/1");
     expect(calls).toEqual(["https://primary.example/post/1"]);
   });
+
+  test("respects per-call timeoutMs override on pickWorkingProxy", async () => {
+    const mockFetch: FetchLike = async (_input, init) =>
+      new Promise<Response>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          resolve(
+            new Response(`<meta property="og:image" content="https://cdn.example/img.jpg">`, {
+              status: 200,
+              headers: { "content-type": "text/html" },
+            })
+          );
+        }, 120);
+
+        init?.signal?.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            reject(new DOMException("Aborted", "AbortError"));
+          },
+          { once: true }
+        );
+      });
+
+    const url = "https://facebed.com/share/p/1FHA5SPkBS/";
+    const shortVerifier = new ProxyVerifier({ fetchImpl: mockFetch, timeoutMs: 40 });
+    expect(await shortVerifier.pickWorkingProxy([url])).toBeNull();
+
+    const overrideVerifier = new ProxyVerifier({ fetchImpl: mockFetch, timeoutMs: 40 });
+    expect(await overrideVerifier.pickWorkingProxy([url], 500)).toBe(url);
+  });
 });

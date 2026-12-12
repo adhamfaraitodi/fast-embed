@@ -109,7 +109,8 @@ async function extractPostUncached(
     case "facebook":
       return extractFacebookPost(link, {
         fetchImpl: deps.fetchImpl,
-        timeoutMs: deps.fetchTimeoutMs,
+        timeoutMs: Math.max(deps.fetchTimeoutMs, 4000),
+        maxVideoSizeBytes: deps.maxVideoSizeBytes,
         proxyVerifier: deps.proxyVerifier,
         ytdlp: deps.ytdlp,
         gallerydl: deps.gallerydl,
