@@ -22,6 +22,7 @@ describe("loadConfig", () => {
     expect(cfg.metaCookiesBase64).toBeNull();
     expect(cfg.circuitBreakerThreshold).toBe(5);
     expect(cfg.circuitBreakerCooldownMs).toBe(15 * 60 * 1000);
+    expect(cfg.guildSettingsPath).toBe("data/guild-settings.json");
   });
 
   test("prepends https:// when PUBLIC_URL is set as a bare Railway domain without scheme", () => {
@@ -80,6 +81,7 @@ describe("loadConfig", () => {
       META_COOKIES_BASE64: "YWJj",
       CIRCUIT_BREAKER_THRESHOLD: "3",
       CIRCUIT_BREAKER_COOLDOWN_MS: "30000",
+      GUILD_SETTINGS_PATH: "  /data/custom-guilds.json  ",
     });
 
     expect(cfg.cacheTtlMs).toBe(60_000);
@@ -92,5 +94,6 @@ describe("loadConfig", () => {
     expect(cfg.metaCookiesBase64).toBe("YWJj");
     expect(cfg.circuitBreakerThreshold).toBe(3);
     expect(cfg.circuitBreakerCooldownMs).toBe(30_000);
+    expect(cfg.guildSettingsPath).toBe("/data/custom-guilds.json");
   });
 });

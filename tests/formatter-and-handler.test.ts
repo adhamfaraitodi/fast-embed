@@ -1,8 +1,12 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
-import { MessageFlags } from "discord.js";
+import { MessageFlags, PermissionFlagsBits } from "discord.js";
 import { buildReplyPayload } from "../src/bot/formatter";
 import { handleMessageCreate, type MinimalMessage } from "../src/bot/handler";
 import { OgCache } from "../src/utils/cache";
+import { GuildSettingsStore } from "../src/utils/guild-settings";
 import { ProxyVerifier } from "../src/utils/proxy-verifier";
 import type { ExtractedPost, FetchLike } from "../src/types";
 
@@ -735,5 +739,242 @@ describe("handleMessageCreate", () => {
     ).resolves.toBeUndefined();
 
     expect(suppressCalls).toBe(0);
+  });
+
+  test("allows admin (ManageGuild) to customize enabled/disabled platforms via bot mention and filters subsequent links per guild", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "fast-embed-handler-"));
+    try {
+      const store = await GuildSettingsStore.load(join(dir, "guild-settings.json"));
+      const botId = "777000111222";
+      const cache = new OgCache({ max: 10, ttlMs: 60_000 });
+
+      const commandReplies: Array<{ content?: string }> = [];
+      const adminCmdMsg: MinimalMessage = {
+        author: { bot: false },
+        guildId: "guild-1",
+        client: { user: { id: botId } },
+        memberPermissions: {
+          has: (perm: bigint) => perm === PermissionFlagsBits.ManageGuild,
+        },
+        content: `<@!${botId}> enable:facebook, instagram disable:x,youtube, tiktok`,
+        reply: async (opts) => {
+          commandReplies.push(opts as { content?: string });
+        },
+        suppressEmbeds: async () => undefined,
+      };
+
+      await handleMessageCreate(adminCmdMsg, {
+        cache,
+        publicUrl: "https://fast-embed.up.railway.app",
+        fetchTimeoutMs: 1000,
+        maxVideoSizeBytes: 50 * 1024 * 1024,
+        proxyVerifier: new ProxyVerifier(),
+        guildSettings: store,
+      });
+
+      expect(commandReplies).toHaveLength(1);
+      expect(commandReplies[0]?.content).toContain("instagram");
+      expect(commandReplies[0]?.content).toContain("facebook");
+      expect(store.getEnabledPlatforms("guild-1")).toEqual(["instagram", "facebook"]);
+
+      // Non-admin attempt to re-enable x is denied and state remains unchanged
+      const nonAdminReplies: Array<{ content?: string }> = [];
+      const memberCmdMsg: MinimalMessage = {
+        author: { bot: false },
+        guildId: "guild-1",
+        client: { user: { id: botId } },
+        memberPermissions: {
+          has: () => false,
+        },
+        content: `<@${botId}> enable:x`,
+        reply: async (opts) => {
+          nonAdminReplies.push(opts as { content?: string });
+        },
+        suppressEmbeds: async () => undefined,
+      };
+
+      await handleMessageCreate(memberCmdMsg, {
+        cache,
+        publicUrl: "https://fast-embed.up.railway.app",
+        fetchTimeoutMs: 1000,
+        maxVideoSizeBytes: 50 * 1024 * 1024,
+        proxyVerifier: new ProxyVerifier(),
+        guildSettings: store,
+      });
+
+      expect(nonAdminReplies).toHaveLength(1);
+      expect(nonAdminReplies[0]?.content).toContain("Manage Server");
+      expect(store.getEnabledPlatforms("guild-1")).toEqual(["instagram", "facebook"]);
+
+      // Mixed message in guild-1 containing disabled X link + enabled Facebook link: only Facebook is extracted
+      const fetchedUrls: string[] = [];
+      const mockFetch: FetchLike = async (input) => {
+        const url = String(input);
+        fetchedUrls.push(url);
+        if (url.startsWith("https://facebed.com/")) {
+          return new Response(`<meta property="og:video" content="https://cdn.meta/v.mp4">`, {
+            status: 200,
+          });
+        }
+        return Response.json({
+          code: 200,
+          tweet: {
+            text: "Should not be fetched in guild-1",
+            author: { name: "Dev", screen_name: "dev" },
+            media: { photos: [{ url: "https://pbs.twimg.com/1.jpg" }] },
+          },
+        });
+      };
+
+      const guild1Replies: Array<{ content?: string }> = [];
+      const guild1LinkMsg: MinimalMessage = {
+        author: { bot: false },
+        guildId: "guild-1",
+        client: { user: { id: botId } },
+        content: "https://x.com/dev/status/99 https://www.facebook.com/reel/555/",
+        reply: async (opts) => {
+          guild1Replies.push(opts as { content?: string });
+        },
+        suppressEmbeds: async () => undefined,
+      };
+
+      await handleMessageCreate(guild1LinkMsg, {
+        cache,
+        publicUrl: "https://fast-embed.up.railway.app",
+        fetchImpl: mockFetch,
+        fetchTimeoutMs: 1000,
+        maxVideoSizeBytes: 50 * 1024 * 1024,
+        proxyVerifier: new ProxyVerifier({ fetchImpl: mockFetch, timeoutMs: 1000 }),
+        guildSettings: store,
+      });
+
+      expect(guild1Replies).toHaveLength(1);
+      expect(guild1Replies[0]?.content).toContain("https://facebed.com/reel/555/");
+      expect(fetchedUrls.some((u) => u.includes("fxtwitter") || u.includes("fixupx"))).toBe(false);
+
+      // Different guild (guild-2) still has X enabled by default
+      const guild2Replies: unknown[] = [];
+      const guild2LinkMsg: MinimalMessage = {
+        author: { bot: false },
+        guildId: "guild-2",
+        client: { user: { id: botId } },
+        content: "https://x.com/dev/status/99",
+        reply: async (opts) => {
+          guild2Replies.push(opts);
+        },
+        suppressEmbeds: async () => undefined,
+      };
+
+      await handleMessageCreate(guild2LinkMsg, {
+        cache,
+        publicUrl: "https://fast-embed.up.railway.app",
+        fetchImpl: mockFetch,
+        fetchTimeoutMs: 1000,
+        maxVideoSizeBytes: 50 * 1024 * 1024,
+        proxyVerifier: new ProxyVerifier({ fetchImpl: mockFetch, timeoutMs: 1000 }),
+        guildSettings: store,
+      });
+
+      expect(guild2Replies).toHaveLength(1);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("replies with strict validation error on alias/invalid platform names and supports status check & DM guard", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "fast-embed-handler-2-"));
+    try {
+      const store = await GuildSettingsStore.load(join(dir, "guild-settings.json"));
+      const botId = "777000111222";
+      const cache = new OgCache({ max: 10, ttlMs: 60_000 });
+
+      // Invalid alias attempt by admin
+      const invalidReplies: Array<{ content?: string }> = [];
+      await handleMessageCreate(
+        {
+          author: { bot: false },
+          guildId: "guild-1",
+          client: { user: { id: botId } },
+          memberPermissions: {
+            has: (perm: bigint) => perm === PermissionFlagsBits.Administrator,
+          },
+          content: `<@${botId}> enable:ig,twitter`,
+          reply: async (opts) => {
+            invalidReplies.push(opts as { content?: string });
+          },
+          suppressEmbeds: async () => undefined,
+        },
+        {
+          cache,
+          publicUrl: null,
+          fetchTimeoutMs: 1000,
+          maxVideoSizeBytes: 50 * 1024 * 1024,
+          proxyVerifier: new ProxyVerifier(),
+          guildSettings: store,
+        }
+      );
+
+      expect(invalidReplies).toHaveLength(1);
+      expect(invalidReplies[0]?.content).toContain("ig");
+      expect(invalidReplies[0]?.content).toContain("twitter");
+      expect(invalidReplies[0]?.content).toContain("x, tiktok, youtube, instagram, facebook");
+
+      // Status check works for regular member
+      await store.update("guild-1", { enable: [], disable: ["x"] });
+      const statusReplies: Array<{ content?: string }> = [];
+      await handleMessageCreate(
+        {
+          author: { bot: false },
+          guildId: "guild-1",
+          client: { user: { id: botId } },
+          memberPermissions: { has: () => false },
+          content: `<@${botId}> status`,
+          reply: async (opts) => {
+            statusReplies.push(opts as { content?: string });
+          },
+          suppressEmbeds: async () => undefined,
+        },
+        {
+          cache,
+          publicUrl: null,
+          fetchTimeoutMs: 1000,
+          maxVideoSizeBytes: 50 * 1024 * 1024,
+          proxyVerifier: new ProxyVerifier(),
+          guildSettings: store,
+        }
+      );
+
+      expect(statusReplies).toHaveLength(1);
+      expect(statusReplies[0]?.content).toContain("Aktif:");
+      expect(statusReplies[0]?.content).toContain("Nonaktif: `x`");
+
+      // DM message (guildId: null) rejects server customization cleanly
+      const dmReplies: Array<{ content?: string }> = [];
+      await handleMessageCreate(
+        {
+          author: { bot: false },
+          guildId: null,
+          client: { user: { id: botId } },
+          content: `<@${botId}> disable:x`,
+          reply: async (opts) => {
+            dmReplies.push(opts as { content?: string });
+          },
+          suppressEmbeds: async () => undefined,
+        },
+        {
+          cache,
+          publicUrl: null,
+          fetchTimeoutMs: 1000,
+          maxVideoSizeBytes: 50 * 1024 * 1024,
+          proxyVerifier: new ProxyVerifier(),
+          guildSettings: store,
+        }
+      );
+
+      expect(dmReplies).toHaveLength(1);
+      expect(dmReplies[0]?.content).toContain("server Discord");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

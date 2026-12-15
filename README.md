@@ -28,6 +28,22 @@ Fitur deteksi tambahan:
 
 ---
 
+## Kustomisasi Platform Per Server Discord (Bot Mention)
+
+Secara default, kelima platform (`x`, `tiktok`, `youtube`, `instagram`, `facebook`) **aktif** di setiap server. Admin server (**Manage Server** / **Administrator**) dapat mengatur platform mana yang aktif/nonaktif khusus untuk server tersebut dengan me-mention bot di chat:
+
+```text
+@FastEmbed enable:instagram,facebook
+@FastEmbed disable:x
+@FastEmbed enable:facebook, instagram disable:x,youtube, tiktok
+@FastEmbed status
+```
+
+- **Strict Platform Names:** Hanya menerima nama platform resmi (`x`, `tiktok`, `youtube`, `instagram`, `facebook`) tanpa singkatan/alias.
+- **Penyimpanan 1 File JSON:** Disimpan otomatis ke `data/guild-settings.json` (dapat diubah lewat env `GUILD_SETTINGS_PATH`, mis. `/app/data/guild-settings.json` bila memasang Railway Volume di `/app/data` agar tetap awet lintas redeploy).
+
+---
+
 ## Setup Lokal
 
 ### Prasyarat
@@ -114,6 +130,15 @@ Berdasarkan hasil audit kode menyeluruh (`/ponytail-audit`), Sprint 7 memperbaik
 
 ---
 
+## Ringkasan Sprint 8 (Per-Server Platform Customization via Bot Mention)
+
+Agar setiap server Discord bisa memilih sendiri platform mana yang ingin di-auto-embed tanpa memengaruhi server lain:
+
+1. **In-Memory Map + Atomic Single JSON File (`src/utils/guild-settings.ts`):** Menyimpan state platform per `guildId` di `data/guild-settings.json` (`GUILD_SETTINGS_PATH`) dengan pembacaan `O(1)` di RAM pada jalur chat biasa (nol overhead disk I/O saat mendeteksi link) dan penulisan atomic (`temp` → `rename`). Default awal semua server baru adalah 5 platform aktif semua.
+2. **Strict Mention Command & Admin Permission Guard (`src/bot/handler.ts`, `src/utils/guild-settings.ts`):** Mendukung mention `@FastEmbed enable:facebook, instagram disable:x,youtube, tiktok` maupun `@FastEmbed status`, membatasi perubahan hanya untuk member berizin `Manage Server` / `Administrator`, serta menolak alias di luar nama resmi (`x`, `tiktok`, `youtube`, `instagram`, `facebook`).
+
+---
+
 ## Static Performance Benchmark
 
 Benchmark statis (zero-network / fixture deterministik menggunakan presisi `Bun.nanoseconds()`) mengukur overhead murni internal bot pada seluruh *hot-path* melalui [`tests/static-benchmark.test.ts`](tests/static-benchmark.test.ts):
@@ -157,15 +182,15 @@ bun run test:coverage
 ```
 
 ### Hasil Test Coverage Terakhir
-Diukur langsung via `bun test --coverage` (**135/135 tests passed, 0 failed, 553 assertions**):
+Diukur langsung via `bun test --coverage` (**155/155 tests passed, 0 failed, 649 assertions**):
 
 | File | % Funcs | % Lines |
 | :--- | ---: | ---: |
-| **All files** | **95.22%** | **96.13%** |
+| **All files** | **95.16%** | **96.19%** |
 | `src/bot/formatter.ts` | 100.00% | 92.58% |
-| `src/bot/handler.ts` | 75.00% | 100.00% |
-| `src/config.ts` | 100.00% | 97.37% |
-| `src/extractors/facebook.ts` | 100.00% | 96.15% |
+| `src/bot/handler.ts` | 91.67% | 97.78% |
+| `src/config.ts` | 100.00% | 97.50% |
+| `src/extractors/facebook.ts` | 83.33% | 95.57% |
 | `src/extractors/index.ts` | 100.00% | 100.00% |
 | `src/extractors/instagram.ts` | 100.00% | 91.72% |
 | `src/extractors/tiktok.ts` | 100.00% | 95.83% |
@@ -177,11 +202,12 @@ Diukur langsung via `bun test --coverage` (**135/135 tests passed, 0 failed, 553
 | `src/utils/cookies.ts` | 100.00% | 86.67% |
 | `src/utils/format.ts` | 100.00% | 100.00% |
 | `src/utils/gallerydl-fallback.ts` | 80.00% | 93.88% |
+| `src/utils/guild-settings.ts` | 93.75% | 100.00% |
 | `src/utils/html.ts` | 100.00% | 100.00% |
 | `src/utils/http.ts` | 100.00% | 100.00% |
 | `src/utils/meta-fallback.ts` | 100.00% | 96.77% |
-| `src/utils/proxy-verifier.ts` | 80.00% | 96.03% |
-| `src/utils/redirect.ts` | 100.00% | 98.04% |
+| `src/utils/proxy-verifier.ts` | 80.00% | 96.10% |
+| `src/utils/redirect.ts` | 80.00% | 98.04% |
 | `src/utils/spawn.ts` | 100.00% | 87.50% |
 | `src/utils/url-router.ts` | 100.00% | 98.54% |
 | `src/utils/ytdlp-fallback.ts` | 75.00% | 93.28% |
@@ -216,6 +242,7 @@ src/
     ├── cookies.ts               # Base64 cookies.txt loader
     ├── format.ts                # Compact engagement counter formatter (1.2K, 2.5M)
     ├── gallerydl-fallback.ts    # Queued metadata-only gallery-dl safety net
+    ├── guild-settings.ts        # Per-server platform settings JSON store & mention parser
     ├── html.ts                  # Safe OpenGraph HTML renderer
     ├── http.ts                  # Shared AbortController timeout helper
     ├── meta-fallback.ts         # Shared Meta CLI fallback + circuit breaker runner

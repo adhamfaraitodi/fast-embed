@@ -31,6 +31,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   const rawCookies = env.META_COOKIES_BASE64?.trim();
   const metaCookiesBase64 = rawCookies ? rawCookies : null;
   const maxVideoSizeMb = parsePositiveInt(env.MAX_VIDEO_SIZE_MB, 50);
+  const guildSettingsPath = env.GUILD_SETTINGS_PATH?.trim() || "data/guild-settings.json";
 
   return {
     discordToken: env.DISCORD_TOKEN?.trim() ?? "",
@@ -46,5 +47,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     metaCookiesBase64,
     circuitBreakerThreshold: parsePositiveInt(env.CIRCUIT_BREAKER_THRESHOLD, 5),
     circuitBreakerCooldownMs: parsePositiveInt(env.CIRCUIT_BREAKER_COOLDOWN_MS, 15 * 60 * 1000),
+    guildSettingsPath,
   };
 }

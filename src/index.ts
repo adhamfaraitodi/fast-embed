@@ -7,6 +7,7 @@ import { OgCache } from "./utils/cache";
 import { CircuitBreaker } from "./utils/circuit-breaker";
 import { writeCookiesFromBase64 } from "./utils/cookies";
 import { GalleryDlExtractor } from "./utils/gallerydl-fallback";
+import { GuildSettingsStore } from "./utils/guild-settings";
 import { ProxyVerifier } from "./utils/proxy-verifier";
 import { YtDlpExtractor } from "./utils/ytdlp-fallback";
 
@@ -39,6 +40,7 @@ const circuitBreaker = new CircuitBreaker({
 
 const cliQueue = new PQueue({ concurrency: config.ytdlpConcurrency });
 const extractionCache = new ExtractionCache({ max: 500, ttlMs: 5 * 60 * 1000 });
+const guildSettings = await GuildSettingsStore.load(config.guildSettingsPath);
 
 const ytdlp = new YtDlpExtractor({
   concurrency: config.ytdlpConcurrency,
@@ -77,6 +79,7 @@ if (!config.discordToken) {
     gallerydl,
     circuitBreaker,
     extractionCache,
+    guildSettings,
   });
 
   client.login(config.discordToken).catch((err) => {

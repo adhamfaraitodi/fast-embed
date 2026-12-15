@@ -116,3 +116,16 @@
   - Memoisasi HTML OpenGraph di `OgCache.getHtml()` dan melewati rendering pada `HEAD /v/:id` (`cache.has(id)`), meningkatkan throughput `GET /v/:id` loopback ke `~21,299 req/s` (`46.95 µs` avg).
   - Menghapus duplikasi timeout `AbortController` lintas 6 file via `withTimeoutSignal()`, menghapus duplikasi fallback CLI Meta via `runMetaCliFallback()`, menghapus wrapper pass-through `resolveTikTokRedirect`, serta mengganti `Object.values()` / `.sort()` di walker JSON YouTube & Instagram dengan loop bebas alokasi.
 - [x] Verifikasi penuh: `bun run typecheck` (0 errors), `bun run test:bench` (semua budget lolos), & `bun run test:coverage` (**135/135 tests passed, 553 assertions, 95.22% func / 96.13% line coverage**).
+
+---
+
+## Sprint 8: Per-Server Platform Customization via Bot Mention (`enable:` / `disable:`) — ✅ Completed
+- [x] **Single-File JSON Guild Settings Store (`src/utils/guild-settings.ts`, `src/config.ts`, `src/index.ts`):**
+  - Menyimpan konfigurasi platform aktif per `guildId` di satu file JSON (`data/guild-settings.json`, dapat dioverride via `GUILD_SETTINGS_PATH`) menggunakan `Map<guildId, Set<Platform>>` di RAM (`O(1)` lookup pada pesan chat biasa, nol disk I/O saat membaca pesan) + *atomic write* (`temp` → `rename`).
+  - Default server baru: semua 5 platform (`x`, `tiktok`, `youtube`, `instagram`, `facebook`) aktif otomatis; server yang dikembalikan ke semua 5 aktif otomatis dihapus dari objek JSON agar file tetap ramping.
+- [x] **Strict Bot Mention Command Parser & Admin Guard (`src/utils/guild-settings.ts`, `src/bot/handler.ts`):**
+  - Mendukung tag bot dengan kombinasi `enable:` dan/atau `disable:` dalam satu pesan maupun terpisah (termasuk spasi setelah koma, mis. `@FastEmbed enable:facebook, instagram disable:x,youtube, tiktok`).
+  - Validasi nama platform secara **strict** sesuai nama platform resmi (`x`, `tiktok`, `youtube`, `instagram`, `facebook`) tanpa alias/singkatan.
+  - Hanya member dengan izin **`Manage Server` (`ManageGuild`)** atau **`Administrator`** yang dapat mengubah pengaturan server; mention `@FastEmbed` atau `@FastEmbed status` menampilkan daftar platform aktif/nonaktif server saat ini.
+  - Link dari platform yang dinonaktifkan di suatu server langsung dilewati sebelum ekstraksi tanpa memengaruhi server Discord lainnya.
+- [x] Verifikasi penuh: `bun run typecheck` (0 errors), `bun run test:bench` (semua budget lolos), & `bun run test:coverage` (**155/155 tests passed, 649 assertions, 95.16% func / 96.19% line coverage**).

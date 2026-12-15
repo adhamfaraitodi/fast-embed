@@ -1,12 +1,26 @@
-import type { MessageReplyOptions } from "discord.js";
+import { PermissionFlagsBits, type MessageReplyOptions } from "discord.js";
 import { extractPost, type ExtractorRouterDeps } from "../extractors";
+import type { Platform } from "../types";
 import type { OgCache } from "../utils/cache";
+import {
+  ALL_PLATFORMS,
+  parseBotMentionCommand,
+  type GuildSettingsStore,
+} from "../utils/guild-settings";
 import { detectLinks } from "../utils/url-router";
 import { buildReplyPayload } from "./formatter";
+
+export interface PermissionHolder {
+  has: (permission: bigint) => boolean;
+}
 
 export interface MinimalMessage {
   author: { bot: boolean };
   content: string;
+  guildId?: string | null;
+  client?: { user?: { id: string } | null };
+  memberPermissions?: PermissionHolder | null;
+  member?: { permissions?: PermissionHolder | string } | null;
   reply: (options: MessageReplyOptions) => Promise<unknown>;
   suppressEmbeds: (suppress: boolean) => Promise<unknown>;
 }
@@ -15,6 +29,43 @@ export interface MessageHandlerDeps extends ExtractorRouterDeps {
   cache: OgCache;
   publicUrl: string | null;
   maxLinksPerMessage?: number;
+  guildSettings?: GuildSettingsStore;
+}
+
+const SAFE_MENTIONS: MessageReplyOptions["allowedMentions"] = {
+  parse: [],
+  repliedUser: false,
+};
+
+function hasGuildAdminPermission(message: MinimalMessage): boolean {
+  const perms =
+    message.memberPermissions ??
+    (typeof message.member?.permissions === "object" ? message.member.permissions : null);
+  if (!perms) return false;
+  return (
+    perms.has(PermissionFlagsBits.ManageGuild) || perms.has(PermissionFlagsBits.Administrator)
+  );
+}
+
+function formatPlatformStatus(enabled: readonly Platform[]): string {
+  const enabledSet = new Set(enabled);
+  const disabled = ALL_PLATFORMS.filter((p) => !enabledSet.has(p));
+  const enabledText = enabled.length > 0 ? enabled.map((p) => `\`${p}\``).join(", ") : "_tidak ada_";
+  const disabledText =
+    disabled.length > 0 ? disabled.map((p) => `\`${p}\``).join(", ") : "_tidak ada_";
+  return [
+    `Aktif: ${enabledText}`,
+    `Nonaktif: ${disabledText}`,
+    `-# Contoh ubah (Admin): \`@FastEmbed enable:instagram,facebook disable:x\``,
+  ].join("\n");
+}
+
+async function safeReply(message: MinimalMessage, content: string): Promise<void> {
+  try {
+    await message.reply({ content, allowedMentions: SAFE_MENTIONS });
+  } catch {
+    // Missing Send Messages permission in this channel
+  }
 }
 
 export async function handleMessageCreate(
@@ -23,7 +74,55 @@ export async function handleMessageCreate(
 ): Promise<void> {
   if (message.author.bot || !message.content) return;
 
-  const links = detectLinks(message.content).slice(0, deps.maxLinksPerMessage ?? 3);
+  if (deps.guildSettings) {
+    const botId = message.client?.user?.id;
+    const command = parseBotMentionCommand(message.content, botId);
+    if (command) {
+      if (!message.guildId) {
+        await safeReply(message, "Pengaturan platform hanya bisa digunakan di dalam server Discord.");
+        return;
+      }
+
+      if (command.kind === "status") {
+        const enabled = deps.guildSettings.getEnabledPlatforms(message.guildId);
+        await safeReply(message, `**Status Auto-Embed Server Ini**\n${formatPlatformStatus(enabled)}`);
+        return;
+      }
+
+      if (!hasGuildAdminPermission(message)) {
+        await safeReply(
+          message,
+          "Hanya admin server dengan izin **Manage Server** atau **Administrator** yang dapat mengubah pengaturan platform."
+        );
+        return;
+      }
+
+      if (command.kind === "invalid") {
+        const bad = command.invalidTokens.map((t) => `\`${t}\``).join(", ");
+        await safeReply(
+          message,
+          `Nama platform tidak valid: ${bad}.\nPlatform yang didukung (tanpa singkatan): \`${ALL_PLATFORMS.join(", ")}\`.`
+        );
+        return;
+      }
+
+      const updated = await deps.guildSettings.update(message.guildId, {
+        enable: command.enable,
+        disable: command.disable,
+      });
+      await safeReply(
+        message,
+        `**Pengaturan Auto-Embed Diperbarui**\n${formatPlatformStatus(updated)}`
+      );
+      return;
+    }
+  }
+
+  const detected = detectLinks(message.content);
+  const filtered = deps.guildSettings
+    ? detected.filter((link) => deps.guildSettings!.isPlatformEnabled(message.guildId, link.platform))
+    : detected;
+  const links = filtered.slice(0, deps.maxLinksPerMessage ?? 3);
   if (links.length === 0) return;
 
   const extractedList = await Promise.all(

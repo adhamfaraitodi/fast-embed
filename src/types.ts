@@ -78,4 +78,5 @@ export interface AppConfig {
   metaCookiesBase64: string | null;
   circuitBreakerThreshold: number;
   circuitBreakerCooldownMs: number;
+  guildSettingsPath: string;
 }
