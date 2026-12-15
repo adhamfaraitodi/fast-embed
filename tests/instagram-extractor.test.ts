@@ -439,4 +439,157 @@ describe("extractInstagramPost", () => {
     expect(post).toBeNull();
     expect(cliCalled).toBe(false);
   });
+
+  test("extracts /share/p/ short link in a single GET request when redirect serves Polaris HTML", async () => {
+    const shareLink: DetectedLink = {
+      platform: "instagram",
+      rawUrl: "https://www.instagram.com/share/p/BAcOneHop/",
+      cleanUrl: "https://www.instagram.com/share/p/BAcOneHop",
+      postId: "BAcOneHop",
+      kind: "share",
+      spoiler: false,
+      isShortLink: true,
+    };
+
+    const polaris = {
+      data: {
+        xig_polaris_media: {
+          if_not_gated_logged_out: {
+            code: "DgsJkWXHUew",
+            media_type: 1,
+            taken_at: 1796737770,
+            like_count: 420,
+            user: { username: "onehop", full_name: "One Hop" },
+            caption: { text: "Single request share!" },
+            image_versions2: {
+              candidates: [{ url: "https://scontent.cdninstagram.com/v/onehop.jpg" }],
+            },
+          },
+        },
+      },
+    };
+
+    const calls: string[] = [];
+    const mockFetch: FetchLike = async (input) => {
+      const url = String(input);
+      calls.push(url);
+      if (url === "https://www.instagram.com/share/p/BAcOneHop") {
+        const res = new Response(
+          `<html><body><script type="application/json">${JSON.stringify(polaris)}</script></body></html>`,
+          { status: 200 }
+        );
+        Object.defineProperty(res, "url", {
+          value: "https://www.instagram.com/onehop/p/DgsJkWXHUew/?igsh=xyz",
+        });
+        return res;
+      }
+      return new Response("unexpected second call", { status: 500 });
+    };
+
+    const post = await extractInstagramPost(shareLink, {
+      fetchImpl: mockFetch,
+      timeoutMs: 1000,
+      proxyVerifier: new ProxyVerifier({ fetchImpl: mockFetch, timeoutMs: 500 }),
+      circuitBreaker: new CircuitBreaker(),
+    });
+
+    expect(calls).toEqual(["https://www.instagram.com/share/p/BAcOneHop"]);
+    expect(post?.source).toBe("html");
+    expect(post?.canonicalUrl).toBe("https://www.instagram.com/p/DgsJkWXHUew/");
+    expect(post?.authorHandle).toBe("onehop");
+    expect(post?.media[0]?.url).toBe("https://scontent.cdninstagram.com/v/onehop.jpg");
+  });
+
+  test("stops streaming Polaris HTML right after the if_not_gated_logged_out script closes", async () => {
+    const polaris = {
+      data: {
+        xig_polaris_media: {
+          if_not_gated_logged_out: {
+            code: "DgrRJArBcXY",
+            media_type: 2,
+            user: { username: "faststream" },
+            video_versions: [{ url: "https://scontent.cdninstagram.com/v/fast.mp4" }],
+          },
+        },
+      },
+    };
+
+    let chunksPulled = 0;
+    const chunks = [
+      "<!doctype html><html><head></head><body>",
+      `<script type="application/json">${JSON.stringify(polaris)}</script>`,
+      `<script type="application/json">{"trailing":"${"x".repeat(250_000)}"}</script>`,
+      `<script type="application/json">{"more":"${"y".repeat(250_000)}"}</script></body></html>`,
+    ];
+
+    const mockFetch: FetchLike = async () => {
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          const next = chunks[chunksPulled];
+          if (next === undefined) {
+            controller.close();
+            return;
+          }
+          chunksPulled++;
+          controller.enqueue(new TextEncoder().encode(next));
+        },
+      });
+      return new Response(stream, { status: 200 });
+    };
+
+    const post = await extractInstagramPost(reelLink, {
+      fetchImpl: mockFetch,
+      timeoutMs: 1000,
+      proxyVerifier: new ProxyVerifier({ fetchImpl: mockFetch, timeoutMs: 500 }),
+      circuitBreaker: new CircuitBreaker(),
+    });
+
+    expect(post?.source).toBe("html");
+    expect(post?.media[0]?.url).toBe("https://scontent.cdninstagram.com/v/fast.mp4");
+    expect(chunksPulled).toBeLessThan(chunks.length);
+  });
+
+  test("aborts body stream immediately when redirected to /accounts/login/", async () => {
+    let loginBodyPulled = 0;
+    const mockFetch: FetchLike = async (input) => {
+      const url = String(input);
+      if (url === reelLink.cleanUrl) {
+        const stream = new ReadableStream<Uint8Array>(
+          {
+            pull(controller) {
+              loginBodyPulled++;
+              if (loginBodyPulled >= 5) {
+                controller.close();
+                return;
+              }
+              controller.enqueue(new TextEncoder().encode("L".repeat(100_000)));
+            },
+          },
+          { highWaterMark: 0 }
+        );
+        const res = new Response(stream, { status: 200 });
+        Object.defineProperty(res, "url", {
+          value: "https://www.instagram.com/accounts/login/",
+        });
+        return res;
+      }
+      if (url === "https://uuinstagram.com/reel/DgrRJArBcXY/") {
+        return new Response(`<meta property="og:video" content="https://uuinstagram.com/v/1.mp4">`, {
+          status: 200,
+        });
+      }
+      return new Response("down", { status: 503 });
+    };
+
+    const post = await extractInstagramPost(reelLink, {
+      fetchImpl: mockFetch,
+      timeoutMs: 1000,
+      proxyVerifier: new ProxyVerifier({ fetchImpl: mockFetch, timeoutMs: 500 }),
+      circuitBreaker: new CircuitBreaker(),
+    });
+
+    expect(loginBodyPulled).toBe(0);
+    expect(post?.source).toBe("proxy");
+    expect(post?.proxyUrl).toBe("https://uuinstagram.com/reel/DgrRJArBcXY/");
+  });
 });

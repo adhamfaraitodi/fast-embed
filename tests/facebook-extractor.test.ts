@@ -432,4 +432,253 @@ describe("extractFacebookPost", () => {
     });
     expect(cb.isOpen("meta")).toBe(true);
   });
+
+  test("calculates video sizeBytes from CDN URL bitrate param without sending a HEAD request", async () => {
+    const watchLink: DetectedLink = {
+      platform: "facebook",
+      rawUrl: "https://www.facebook.com/watch/?v=10155529876156509",
+      cleanUrl: "https://www.facebook.com/watch/?v=10155529876156509",
+      postId: "10155529876156509",
+      kind: "video",
+      spoiler: false,
+      isShortLink: false,
+    };
+
+    let headCalled = false;
+    const mockFetch: FetchLike = async (input, init) => {
+      if (init?.method === "HEAD") {
+        headCalled = true;
+        return new Response(null, { status: 500 });
+      }
+      const url = String(input);
+      if (url === watchLink.cleanUrl) {
+        const html = `<head>
+          <meta property="og:url" content="https://www.facebook.com/watch/?v=10155529876156509" />
+          <meta property="og:image" content="https://scontent.fbcdn.net/thumb.jpg" />
+        </head>{"browser_native_hd_url":"https:\\/\\/video.fbcdn.net\\/clip.mp4?oe=6B27&bitrate=800000&tag=sve_hd","playable_duration_in_ms":40000,"creation_time":1477818095,"actors":[{"name":"CNN"}],"message":{"text":"Fast watch"}}`;
+        return new Response(html, { status: 200 });
+      }
+      return new Response("unexpected", { status: 500 });
+    };
+
+    const post = await extractFacebookPost(watchLink, {
+      fetchImpl: mockFetch,
+      timeoutMs: 1000,
+      maxVideoSizeBytes: 50_000_000,
+      proxyVerifier: new ProxyVerifier({ fetchImpl: mockFetch, timeoutMs: 500 }),
+      circuitBreaker: new CircuitBreaker(),
+    });
+
+    expect(headCalled).toBe(false);
+    expect(post?.source).toBe("html");
+    expect(post?.media[0]?.sizeBytes).toBe(4_000_000);
+    expect(post?.oversizedVideo).toBeUndefined();
+  });
+
+  test("skips HEAD request on short <=90s reels when CDN URL carries bitrate=0", async () => {
+    const reelLink: DetectedLink = {
+      platform: "facebook",
+      rawUrl: "https://www.facebook.com/reel/1195289147628387/",
+      cleanUrl: "https://www.facebook.com/reel/1195289147628387/",
+      postId: "1195289147628387",
+      kind: "reel",
+      spoiler: false,
+      isShortLink: false,
+    };
+
+    let headCalled = false;
+    const mockFetch: FetchLike = async (_input, init) => {
+      if (init?.method === "HEAD") {
+        headCalled = true;
+        return new Response(null, { status: 500 });
+      }
+      return new Response(
+        `<head><meta property="og:url" content="https://www.facebook.com/reel/1195289147628387/" /></head>{"browser_native_hd_url":"https:\\/\\/video.fbcdn.net\\/reel.mp4?bitrate=0&tag=dash_360p","playable_duration_in_ms":12000,"creation_time":1637502609,"message":{"text":"Quick reel"}}`,
+        { status: 200 }
+      );
+    };
+
+    const post = await extractFacebookPost(reelLink, {
+      fetchImpl: mockFetch,
+      timeoutMs: 1000,
+      maxVideoSizeBytes: 50_000_000,
+      proxyVerifier: new ProxyVerifier({ fetchImpl: mockFetch, timeoutMs: 500 }),
+      circuitBreaker: new CircuitBreaker(),
+    });
+
+    expect(headCalled).toBe(false);
+    expect(post?.source).toBe("html");
+    expect(post?.media[0]?.url).toContain("video.fbcdn.net/reel.mp4");
+    expect(post?.oversizedVideo).toBeUndefined();
+  });
+
+  test("falls back to browser_native_sd_url when browser_native_hd_url exceeds maxVideoSizeBytes", async () => {
+    const watchLink: DetectedLink = {
+      platform: "facebook",
+      rawUrl: "https://www.facebook.com/watch/?v=777888999",
+      cleanUrl: "https://www.facebook.com/watch/?v=777888999",
+      postId: "777888999",
+      kind: "video",
+      spoiler: false,
+      isShortLink: false,
+    };
+
+    const mockFetch: FetchLike = async () =>
+      new Response(
+        `<head><meta property="og:url" content="https://www.facebook.com/watch/?v=777888999" /></head>{"browser_native_sd_url":"https:\\/\\/video.fbcdn.net\\/sd.mp4?bitrate=500000","browser_native_hd_url":"https:\\/\\/video.fbcdn.net\\/hd.mp4?bitrate=4000000","playable_duration_in_ms":150000,"creation_time":1700000000,"message":{"text":"Long HD clip"}}`,
+        { status: 200 }
+      );
+
+    const post = await extractFacebookPost(watchLink, {
+      fetchImpl: mockFetch,
+      timeoutMs: 1000,
+      maxVideoSizeBytes: 50_000_000,
+      proxyVerifier: new ProxyVerifier({ fetchImpl: mockFetch, timeoutMs: 500 }),
+      circuitBreaker: new CircuitBreaker(),
+    });
+
+    // HD is 75 MB (>50 MB), SD is 9.375 MB (<=50 MB) -> plays SD inline!
+    expect(post?.oversizedVideo).toBeUndefined();
+    expect(post?.media[0]?.url).toBe("https://video.fbcdn.net/sd.mp4?bitrate=500000");
+    expect(post?.media[0]?.sizeBytes).toBe(9_375_000);
+  });
+
+  test("stops streaming early on captionless SD-only video posts without downloading trailing bloat", async () => {
+    const reelLink: DetectedLink = {
+      platform: "facebook",
+      rawUrl: "https://www.facebook.com/reel/444555666/",
+      cleanUrl: "https://www.facebook.com/reel/444555666/",
+      postId: "444555666",
+      kind: "reel",
+      spoiler: false,
+      isShortLink: false,
+    };
+
+    let chunksPulled = 0;
+    const chunks = [
+      `<head><meta property="og:title" content="Captionless Meme" /><meta property="og:url" content="https://www.facebook.com/reel/444555666/" /></head>`,
+      `{"browser_native_hd_url":null,"browser_native_sd_url":"https:\\/\\/video.fbcdn.net\\/sd_only.mp4?bitrate=0","playable_duration_in_ms":10000,"creation_time":1700000000,"message":null}`,
+      "a".repeat(40_000),
+      "b".repeat(300_000),
+      "c".repeat(300_000),
+    ];
+
+    const mockFetch: FetchLike = async () => {
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          const next = chunks[chunksPulled];
+          if (next === undefined) {
+            controller.close();
+            return;
+          }
+          chunksPulled++;
+          controller.enqueue(new TextEncoder().encode(next));
+        },
+      });
+      return new Response(stream, { status: 200 });
+    };
+
+    const post = await extractFacebookPost(reelLink, {
+      fetchImpl: mockFetch,
+      timeoutMs: 1000,
+      proxyVerifier: new ProxyVerifier({ fetchImpl: mockFetch, timeoutMs: 500 }),
+      circuitBreaker: new CircuitBreaker(),
+    });
+
+    expect(post?.source).toBe("html");
+    expect(post?.media[0]?.url).toBe("https://video.fbcdn.net/sd_only.mp4?bitrate=0");
+    expect(chunksPulled).toBeLessThanOrEqual(3);
+  });
+
+  test("fetches unwrapped /login.php?next= canonical URL to extract inline JSON without hitting facebed", async () => {
+    const shareReelLink: DetectedLink = {
+      platform: "facebook",
+      rawUrl: "https://www.facebook.com/share/r/1LoginHop/",
+      cleanUrl: "https://www.facebook.com/share/r/1LoginHop/",
+      postId: "1LoginHop",
+      kind: "share",
+      spoiler: false,
+      isShortLink: true,
+    };
+
+    let facebedCalled = false;
+    const mockFetch: FetchLike = async (input) => {
+      const url = String(input);
+      if (url === "https://www.facebook.com/share/r/1LoginHop/") {
+        const res = new Response("login gate", { status: 200 });
+        Object.defineProperty(res, "url", {
+          value:
+            "https://www.facebook.com/login.php?next=https%3A%2F%2Fwww.facebook.com%2Freel%2F888999000%2F%3Fmibextid%3Dabc",
+        });
+        return res;
+      }
+      if (url === "https://www.facebook.com/reel/888999000/") {
+        return new Response(
+          `<head><meta property="og:url" content="https://www.facebook.com/reel/888999000/" /></head>{"browser_native_hd_url":"https:\\/\\/video.fbcdn.net\\/rescued.mp4?bitrate=600000","playable_duration_in_ms":15000,"creation_time":1710000000,"message":{"text":"Rescued directly"}}`,
+          { status: 200 }
+        );
+      }
+      if (url.includes("facebed.com")) {
+        facebedCalled = true;
+      }
+      return new Response("down", { status: 503 });
+    };
+
+    const post = await extractFacebookPost(shareReelLink, {
+      fetchImpl: mockFetch,
+      timeoutMs: 1000,
+      proxyVerifier: new ProxyVerifier({ fetchImpl: mockFetch, timeoutMs: 500 }),
+      circuitBreaker: new CircuitBreaker(),
+    });
+
+    expect(facebedCalled).toBe(false);
+    expect(post?.source).toBe("html");
+    expect(post?.canonicalUrl).toBe("https://www.facebook.com/reel/888999000/");
+    expect(post?.media[0]?.url).toBe("https://video.fbcdn.net/rescued.mp4?bitrate=600000");
+  });
+
+  test("rescues degraded watch/video pages via native plugins/video.php before touching facebed", async () => {
+    const watchLink: DetectedLink = {
+      platform: "facebook",
+      rawUrl: "https://www.facebook.com/watch/?v=123123123",
+      cleanUrl: "https://www.facebook.com/watch/?v=123123123",
+      postId: "123123123",
+      kind: "video",
+      spoiler: false,
+      isShortLink: false,
+    };
+
+    let facebedCalled = false;
+    const mockFetch: FetchLike = async (input) => {
+      const url = String(input);
+      if (url === watchLink.cleanUrl) {
+        return new Response(
+          `<head><meta property="og:title" content="Watch Clip" /><meta property="og:url" content="https://www.facebook.com/watch/?v=123123123" /><meta property="og:image" content="https://scontent.fbcdn.net/poster.jpg" /></head><body>og only</body>`,
+          { status: 200 }
+        );
+      }
+      if (url.startsWith("https://www.facebook.com/plugins/video.php?href=")) {
+        return new Response(
+          `<html><body><script>{"hd_src":"https:\\/\\/video.fbcdn.net\\/plugin_hd.mp4?bitrate=1000000","sd_src":"https:\\/\\/video.fbcdn.net\\/plugin_sd.mp4?bitrate=400000","playable_duration_in_ms":20000}</script></body></html>`,
+          { status: 200 }
+        );
+      }
+      if (url.includes("facebed.com")) {
+        facebedCalled = true;
+      }
+      return new Response("down", { status: 503 });
+    };
+
+    const post = await extractFacebookPost(watchLink, {
+      fetchImpl: mockFetch,
+      timeoutMs: 1000,
+      proxyVerifier: new ProxyVerifier({ fetchImpl: mockFetch, timeoutMs: 500 }),
+      circuitBreaker: new CircuitBreaker(),
+    });
+
+    expect(facebedCalled).toBe(false);
+    expect(post?.source).toBe("html");
+    expect(post?.media[0]?.url).toBe("https://video.fbcdn.net/plugin_hd.mp4?bitrate=1000000");
+    expect(post?.media[0]?.thumbnailUrl).toBe("https://scontent.fbcdn.net/poster.jpg");
+  });
 });

@@ -5,7 +5,6 @@ import type { GalleryDlExtractor } from "../utils/gallerydl-fallback";
 import { withTimeoutSignal } from "../utils/http";
 import { runMetaCliFallback } from "../utils/meta-fallback";
 import type { ProxyVerifier } from "../utils/proxy-verifier";
-import { resolveRedirectUrl } from "../utils/redirect";
 import { detectLinks } from "../utils/url-router";
 import type { YtDlpExtractor } from "../utils/ytdlp-fallback";
 
@@ -69,6 +68,12 @@ interface ParsedInstagramHtmlData {
 const CRAWLER_USER_AGENT =
   "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)";
 const NOSCRIPT_USER_AGENT = "curl/8.5.0";
+const MAX_POLARIS_HTML_BYTES = 1_500_000;
+const MAX_EMBED_HTML_BYTES = 256_000;
+const POLARIS_MARKER = "if_not_gated_logged_out";
+
+const LOGIN_OR_SHIM_PATH_REGEX =
+  /^\/(?:accounts\/login|login(?:\.php)?|checkpoint|l\.php)(?:\/|$)/i;
 
 const APPLICATION_JSON_SCRIPT_REGEX =
   /<script[^>]*type=["']application\/json["'][^>]*>([\s\S]*?)<\/script>/gi;
@@ -326,9 +331,151 @@ export function parseInstagramEmbedNoscriptHtml(html: string): ParsedInstagramHt
   };
 }
 
-async function fetchHtmlWithTimeout(
+function isAllowedInstagramHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return (
+    lower === "instagram.com" ||
+    lower.endsWith(".instagram.com") ||
+    lower === "instagr.am" ||
+    lower.endsWith(".instagr.am")
+  );
+}
+
+interface PolarisPageResult {
+  parsed: ParsedInstagramHtmlData | null;
+  finalUrl: string;
+  loginRedirect: boolean;
+}
+
+async function fetchInstagramPolarisPage(
   url: string,
   userAgent: string,
+  timeoutMs: number,
+  fetchImpl: FetchLike
+): Promise<PolarisPageResult | null> {
+  try {
+    return await withTimeoutSignal(timeoutMs, async (signal) => {
+      const res = await fetchImpl(url, {
+        method: "GET",
+        redirect: "follow",
+        signal,
+        headers: {
+          "User-Agent": userAgent,
+          Accept: "text/html,application/xhtml+xml",
+          "Accept-Language": "en-US,en;q=0.9",
+        },
+      });
+
+      let finalUrl = url;
+      if (res.url) {
+        const parsedFinal = new URL(res.url);
+        if (!isAllowedInstagramHost(parsedFinal.hostname)) {
+          await res.body?.cancel().catch(() => undefined);
+          return { parsed: null, finalUrl: url, loginRedirect: false };
+        }
+        if (LOGIN_OR_SHIM_PATH_REGEX.test(parsedFinal.pathname)) {
+          await res.body?.cancel().catch(() => undefined);
+          const nextParam =
+            parsedFinal.searchParams.get("next") ?? parsedFinal.searchParams.get("u");
+          if (nextParam) {
+            try {
+              const unwrapped = new URL(nextParam, parsedFinal.origin);
+              if (
+                isAllowedInstagramHost(unwrapped.hostname) &&
+                !LOGIN_OR_SHIM_PATH_REGEX.test(unwrapped.pathname)
+              ) {
+                return { parsed: null, finalUrl: unwrapped.toString(), loginRedirect: true };
+              }
+            } catch {
+              // ignore malformed next URL
+            }
+          }
+          return { parsed: null, finalUrl: url, loginRedirect: true };
+        }
+        finalUrl = res.url;
+      }
+
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => undefined);
+        return { parsed: null, finalUrl, loginRedirect: false };
+      }
+
+      const { shortcode } = normalizeInstagramCanonical(finalUrl);
+      if (!res.body) {
+        const html = (await res.text()).slice(0, MAX_POLARIS_HTML_BYTES);
+        return {
+          parsed: html ? parseInstagramPolarisHtml(html, shortcode) : null,
+          finalUrl,
+          loginRedirect: false,
+        };
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      const chunks: string[] = [];
+      let totalChars = 0;
+      let tail = "";
+      let searchFrom = 0;
+      let markerEnd = -1;
+      let earlyParsed: ParsedInstagramHtmlData | null = null;
+
+      try {
+        while (totalChars < MAX_POLARIS_HTML_BYTES) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          const piece = decoder.decode(value, { stream: true });
+          if (!piece) continue;
+
+          const windowStart = totalChars - tail.length;
+          chunks.push(piece);
+          totalChars += piece.length;
+          const window = tail + piece;
+
+          while (true) {
+            if (markerEnd < 0) {
+              const relIdx = window.indexOf(POLARIS_MARKER, Math.max(0, searchFrom - windowStart));
+              if (relIdx === -1) break;
+              markerEnd = windowStart + relIdx + POLARIS_MARKER.length;
+            }
+            const closeFrom = Math.max(0, markerEnd - windowStart);
+            const closeRelIdx = window.toLowerCase().indexOf("</script>", closeFrom);
+            if (closeRelIdx === -1) break;
+
+            earlyParsed = parseInstagramPolarisHtml(chunks.join(""), shortcode);
+            if (earlyParsed) break;
+
+            searchFrom = windowStart + closeRelIdx + 9;
+            markerEnd = -1;
+          }
+
+          if (earlyParsed) break;
+          tail = window.length > 32 ? window.slice(-32) : window;
+        }
+
+        if (!earlyParsed) {
+          const rest = decoder.decode();
+          if (rest) {
+            chunks.push(rest);
+            if (markerEnd >= 0 || rest.includes(POLARIS_MARKER)) {
+              earlyParsed = parseInstagramPolarisHtml(chunks.join(""), shortcode);
+            }
+          }
+        }
+      } finally {
+        await reader.cancel().catch(() => undefined);
+      }
+
+      return { parsed: earlyParsed, finalUrl, loginRedirect: false };
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function fetchBoundedHtml(
+  url: string,
+  userAgent: string,
+  maxBytes: number,
   timeoutMs: number,
   fetchImpl: FetchLike
 ): Promise<string | null> {
@@ -344,8 +491,31 @@ async function fetchHtmlWithTimeout(
           "Accept-Language": "en-US,en;q=0.9",
         },
       });
-      if (!res.ok) return null;
-      return res.text();
+      if (!res.ok || (res.url && LOGIN_OR_SHIM_PATH_REGEX.test(new URL(res.url).pathname))) {
+        await res.body?.cancel().catch(() => undefined);
+        return null;
+      }
+      if (!res.body) return (await res.text()).slice(0, maxBytes);
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      const chunks: string[] = [];
+      let totalChars = 0;
+      try {
+        while (totalChars < maxBytes) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          const piece = decoder.decode(value, { stream: true });
+          if (!piece) continue;
+          chunks.push(piece);
+          totalChars += piece.length;
+        }
+        const rest = decoder.decode();
+        if (rest) chunks.push(rest);
+      } finally {
+        await reader.cancel().catch(() => undefined);
+      }
+      return chunks.join("").slice(0, maxBytes);
     });
   } catch {
     return null;
@@ -358,6 +528,7 @@ function buildInstagramProxyCandidates(canonicalUrl: string): string[] {
     if (parsed.pathname && parsed.pathname !== "/") {
       return [
         `https://oginstagram.com${parsed.pathname}`,
+        `https://uuinstagram.com${parsed.pathname}`,
         `https://eeinstagram.com${parsed.pathname}`,
         `https://zzinstagram.com${parsed.pathname}`,
       ];
@@ -374,52 +545,57 @@ export async function extractInstagramPost(
 ): Promise<ExtractedPost | null> {
   const fetchImpl = deps.fetchImpl ?? fetch;
 
-  const resolvedUrl = link.isShortLink
-    ? await resolveRedirectUrl(link.cleanUrl, {
-        fetchImpl,
-        timeoutMs: deps.timeoutMs,
-        allowedHostSuffix: ["instagram.com", "instagr.am"],
-      })
-    : link.cleanUrl;
-
-  const { canonicalUrl, shortcode, segment, username, kind } =
-    normalizeInstagramCanonical(resolvedUrl);
-  const effectiveUsername = link.username ?? username;
-  const effectiveKind = kind ?? link.kind;
-
-  // 1A. Fast Path: Direct Instagram Polaris SSR JSON (carousels, photos, direct .mp4 reels, avatar, caption, likes)
-  const mainHtml = await fetchHtmlWithTimeout(
-    canonicalUrl,
+  // 1A. Fast Path: Single GET follows /share/ redirects and stops streaming once Polaris JSON closes
+  let page = await fetchInstagramPolarisPage(
+    link.cleanUrl,
     CRAWLER_USER_AGENT,
     deps.timeoutMs,
     fetchImpl
   );
-  if (mainHtml) {
-    const polarisData = parseInstagramPolarisHtml(mainHtml, shortcode);
-    if (polarisData) {
-      return {
-        platform: "instagram",
-        source: "html",
-        originalUrl: link.cleanUrl,
-        canonicalUrl,
-        authorName: polarisData.authorName,
-        authorHandle: polarisData.authorHandle ?? effectiveUsername,
-        authorAvatarUrl: polarisData.authorAvatarUrl,
-        caption: polarisData.caption,
-        likesText: polarisData.likesText,
-        createdTimestamp: polarisData.createdTimestamp,
-        media: polarisData.media,
-        spoiler: link.spoiler,
-      };
+
+  let normalized = normalizeInstagramCanonical(page?.finalUrl ?? link.cleanUrl);
+  if (page?.loginRedirect && normalized.canonicalUrl !== link.cleanUrl) {
+    const retryPage = await fetchInstagramPolarisPage(
+      normalized.canonicalUrl,
+      CRAWLER_USER_AGENT,
+      deps.timeoutMs,
+      fetchImpl
+    );
+    if (retryPage?.parsed) {
+      page = retryPage;
+      normalized = normalizeInstagramCanonical(retryPage.finalUrl);
     }
+  }
+
+  const { canonicalUrl, shortcode, segment, username, kind } = normalized;
+  const effectiveUsername = link.username ?? username;
+  const effectiveKind = kind ?? link.kind;
+
+  if (page?.parsed) {
+    const polarisData = page.parsed;
+    return {
+      platform: "instagram",
+      source: "html",
+      originalUrl: link.cleanUrl,
+      canonicalUrl,
+      authorName: polarisData.authorName,
+      authorHandle: polarisData.authorHandle ?? effectiveUsername,
+      authorAvatarUrl: polarisData.authorAvatarUrl,
+      caption: polarisData.caption,
+      likesText: polarisData.likesText,
+      createdTimestamp: polarisData.createdTimestamp,
+      media: polarisData.media,
+      spoiler: link.spoiler,
+    };
   }
 
   // 1B. Fast Path Fallback for /p/ posts: Instagram's public /embed/captioned/?_fb_noscript=1 widget
   if (shortcode && (segment === "p" || effectiveKind === "post")) {
     const embedUrl = `https://www.instagram.com/p/${shortcode}/embed/captioned/?_fb_noscript=1`;
-    const embedHtml = await fetchHtmlWithTimeout(
+    const embedHtml = await fetchBoundedHtml(
       embedUrl,
       NOSCRIPT_USER_AGENT,
+      MAX_EMBED_HTML_BYTES,
       deps.timeoutMs,
       fetchImpl
     );
