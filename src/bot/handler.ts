@@ -4,6 +4,8 @@ import type { Platform } from "../types";
 import type { OgCache } from "../utils/cache";
 import {
   ALL_PLATFORMS,
+  LISTENER_SETTING,
+  hasBotMention,
   parseBotMentionCommand,
   type GuildSettingsStore,
 } from "../utils/guild-settings";
@@ -21,6 +23,8 @@ export interface MinimalMessage {
   client?: { user?: { id: string } | null };
   memberPermissions?: PermissionHolder | null;
   member?: { permissions?: PermissionHolder | string } | null;
+  reference?: { messageId?: string | undefined } | null;
+  fetchReference?: () => Promise<MinimalMessage>;
   reply: (options: MessageReplyOptions) => Promise<unknown>;
   suppressEmbeds: (suppress: boolean) => Promise<unknown>;
 }
@@ -47,16 +51,20 @@ function hasGuildAdminPermission(message: MinimalMessage): boolean {
   );
 }
 
-function formatPlatformStatus(enabled: readonly Platform[]): string {
+function formatGuildStatus(enabled: readonly Platform[], listenerEnabled: boolean): string {
   const enabledSet = new Set(enabled);
   const disabled = ALL_PLATFORMS.filter((p) => !enabledSet.has(p));
   const enabledText = enabled.length > 0 ? enabled.map((p) => `\`${p}\``).join(", ") : "_tidak ada_";
   const disabledText =
     disabled.length > 0 ? disabled.map((p) => `\`${p}\``).join(", ") : "_tidak ada_";
+  const listenerText = listenerEnabled
+    ? "`enable` (Auto-Embed semua link)"
+    : "`disable` (Hanya saat di-tag & reply tag)";
   return [
+    `Listener: ${listenerText}`,
     `Aktif: ${enabledText}`,
     `Nonaktif: ${disabledText}`,
-    `-# Contoh ubah (Admin): \`@FastEmbed enable:instagram,facebook disable:x\``,
+    `-# Contoh ubah (Admin): \`@FastEmbed enable:instagram,facebook disable:x,listener\``,
   ].join("\n");
 }
 
@@ -74,53 +82,79 @@ export async function handleMessageCreate(
 ): Promise<void> {
   if (message.author.bot || !message.content) return;
 
+  const botId = message.client?.user?.id;
+  const isReply = Boolean(message.reference?.messageId);
+  const botMentioned = hasBotMention(message.content, botId);
+
   if (deps.guildSettings) {
-    const botId = message.client?.user?.id;
-    const command = parseBotMentionCommand(message.content, botId);
-    if (command) {
-      if (!message.guildId) {
-        await safeReply(message, "Pengaturan platform hanya bisa digunakan di dalam server Discord.");
-        return;
-      }
+    if (botMentioned) {
+      const command = parseBotMentionCommand(message.content, botId, { isReply });
+      if (command) {
+        if (!message.guildId) {
+          await safeReply(message, "Pengaturan server hanya bisa digunakan di dalam server Discord.");
+          return;
+        }
 
-      if (command.kind === "status") {
-        const enabled = deps.guildSettings.getEnabledPlatforms(message.guildId);
-        await safeReply(message, `**Status Auto-Embed Server Ini**\n${formatPlatformStatus(enabled)}`);
-        return;
-      }
+        if (command.kind === "status") {
+          const enabled = deps.guildSettings.getEnabledPlatforms(message.guildId);
+          const listenerEnabled = deps.guildSettings.isListenerEnabled(message.guildId);
+          await safeReply(
+            message,
+            `**Status Auto-Embed Server Ini**\n${formatGuildStatus(enabled, listenerEnabled)}`
+          );
+          return;
+        }
 
-      if (!hasGuildAdminPermission(message)) {
+        if (!hasGuildAdminPermission(message)) {
+          await safeReply(
+            message,
+            "Hanya admin server dengan izin **Manage Server** atau **Administrator** yang dapat mengubah pengaturan server."
+          );
+          return;
+        }
+
+        if (command.kind === "invalid") {
+          const bad = command.invalidTokens.map((t) => `\`${t}\``).join(", ");
+          await safeReply(
+            message,
+            `Pilihan tidak valid: ${bad}.\nPilihan yang didukung (tanpa singkatan): \`${ALL_PLATFORMS.join(", ")}\` atau \`${LISTENER_SETTING}\`.`
+          );
+          return;
+        }
+
+        const updated = await deps.guildSettings.update(message.guildId, {
+          enable: command.enable,
+          disable: command.disable,
+          listener: command.listener,
+        });
+        const listenerEnabled = deps.guildSettings.isListenerEnabled(message.guildId);
         await safeReply(
           message,
-          "Hanya admin server dengan izin **Manage Server** atau **Administrator** yang dapat mengubah pengaturan platform."
+          `**Pengaturan Auto-Embed Diperbarui**\n${formatGuildStatus(updated, listenerEnabled)}`
         );
         return;
       }
+    }
 
-      if (command.kind === "invalid") {
-        const bad = command.invalidTokens.map((t) => `\`${t}\``).join(", ");
-        await safeReply(
-          message,
-          `Nama platform tidak valid: ${bad}.\nPlatform yang didukung (tanpa singkatan): \`${ALL_PLATFORMS.join(", ")}\`.`
-        );
-        return;
-      }
-
-      const updated = await deps.guildSettings.update(message.guildId, {
-        enable: command.enable,
-        disable: command.disable,
-      });
-      await safeReply(
-        message,
-        `**Pengaturan Auto-Embed Diperbarui**\n${formatPlatformStatus(updated)}`
-      );
+    if (!deps.guildSettings.isListenerEnabled(message.guildId) && !botMentioned) {
       return;
     }
   }
 
-  const detected = detectLinks(message.content);
+  let sourceMessage: MinimalMessage = message;
+  let detected = detectLinks(message.content);
+
+  if (detected.length === 0 && botMentioned && isReply && message.fetchReference) {
+    const refMsg = await message.fetchReference().catch(() => null);
+    if (!refMsg || refMsg.author.bot || !refMsg.content) return;
+    sourceMessage = refMsg;
+    detected = detectLinks(refMsg.content);
+  }
+
   const filtered = deps.guildSettings
-    ? detected.filter((link) => deps.guildSettings!.isPlatformEnabled(message.guildId, link.platform))
+    ? detected.filter((link) =>
+        deps.guildSettings!.isPlatformEnabled(message.guildId, link.platform)
+      )
     : detected;
   const links = filtered.slice(0, deps.maxLinksPerMessage ?? 3);
   if (links.length === 0) return;
@@ -137,7 +171,7 @@ export async function handleMessageCreate(
       publicUrl: deps.publicUrl,
     });
     try {
-      await message.reply(payload);
+      await sourceMessage.reply(payload);
       repliedCount++;
     } catch {
       // Missing Send Messages / Embed Links permission in this channel
@@ -145,6 +179,6 @@ export async function handleMessageCreate(
   }
 
   if (repliedCount > 0) {
-    await message.suppressEmbeds(true).catch(() => undefined);
+    await sourceMessage.suppressEmbeds(true).catch(() => undefined);
   }
 }

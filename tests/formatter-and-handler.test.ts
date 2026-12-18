@@ -977,4 +977,294 @@ describe("handleMessageCreate", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  test("enforces disable:listener (tag & reply-tag only) and logical AND with disabled platforms", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "fast-embed-handler-listener-"));
+    try {
+      const store = await GuildSettingsStore.load(join(dir, "guild-settings.json"));
+      const botId = "777000111222";
+      const cache = new OgCache({ max: 10, ttlMs: 60_000 });
+
+      let fetchCalls = 0;
+      const mockFetch: FetchLike = async (input) => {
+        fetchCalls++;
+        const url = String(input);
+        if (url.startsWith("https://facebed.com/")) {
+          return new Response(`<meta property="og:video" content="https://cdn.meta/v.mp4">`, {
+            status: 200,
+          });
+        }
+        return Response.json({
+          code: 200,
+          tweet: {
+            text: "Tagged X Post",
+            author: { name: "Dev", screen_name: "dev" },
+            media: { photos: [{ url: "https://pbs.twimg.com/tagged.jpg" }] },
+          },
+        });
+      };
+
+      const baseDeps = {
+        cache,
+        publicUrl: "https://fast-embed.up.railway.app",
+        fetchImpl: mockFetch,
+        fetchTimeoutMs: 1000,
+        maxVideoSizeBytes: 50 * 1024 * 1024,
+        proxyVerifier: new ProxyVerifier({ fetchImpl: mockFetch, timeoutMs: 1000 }),
+        guildSettings: store,
+      };
+
+      // 1. Admin disables listener via "disable: listener"
+      const adminReplies: Array<{ content?: string }> = [];
+      await handleMessageCreate(
+        {
+          author: { bot: false },
+          guildId: "guild-1",
+          client: { user: { id: botId } },
+          memberPermissions: {
+            has: (perm: bigint) => perm === PermissionFlagsBits.ManageGuild,
+          },
+          content: `<@${botId}> disable: listener`,
+          reply: async (opts) => {
+            adminReplies.push(opts as { content?: string });
+          },
+          suppressEmbeds: async () => undefined,
+        },
+        baseDeps
+      );
+
+      expect(adminReplies).toHaveLength(1);
+      expect(adminReplies[0]?.content).toContain("Listener: `disable`");
+      expect(store.isListenerEnabled("guild-1")).toBe(false);
+
+      // 2. Passive link without tagging bot is ignored completely
+      const passiveReplies: unknown[] = [];
+      let passiveSuppressed = false;
+      const originalLinkMsg: MinimalMessage = {
+        author: { bot: false },
+        guildId: "guild-1",
+        client: { user: { id: botId } },
+        content: "lihat ini https://x.com/dev/status/500",
+        reply: async (opts) => {
+          passiveReplies.push(opts);
+        },
+        suppressEmbeds: async (flag) => {
+          passiveSuppressed = flag;
+        },
+      };
+
+      await handleMessageCreate(originalLinkMsg, baseDeps);
+      expect(passiveReplies).toHaveLength(0);
+      expect(fetchCalls).toBe(0);
+      expect(passiveSuppressed).toBe(false);
+
+      // 3. Direct tag with link embeds immediately
+      const directTagReplies: unknown[] = [];
+      let directTagSuppressed = false;
+      await handleMessageCreate(
+        {
+          author: { bot: false },
+          guildId: "guild-1",
+          client: { user: { id: botId } },
+          content: `<@${botId}> https://x.com/dev/status/501`,
+          reply: async (opts) => {
+            directTagReplies.push(opts);
+          },
+          suppressEmbeds: async (flag) => {
+            directTagSuppressed = flag;
+          },
+        },
+        baseDeps
+      );
+
+      expect(directTagReplies).toHaveLength(1);
+      expect(directTagSuppressed).toBe(true);
+
+      // 4. Reply tag ("<@botId>" replying to originalLinkMsg) embeds & suppresses on originalLinkMsg
+      const replyTriggerReplies: unknown[] = [];
+      await handleMessageCreate(
+        {
+          author: { bot: false },
+          guildId: "guild-1",
+          client: { user: { id: botId } },
+          content: `<@!${botId}>`,
+          reference: { messageId: "msg-500" },
+          fetchReference: async () => originalLinkMsg,
+          reply: async (opts) => {
+            replyTriggerReplies.push(opts);
+          },
+          suppressEmbeds: async () => undefined,
+        },
+        baseDeps
+      );
+
+      expect(replyTriggerReplies).toHaveLength(0);
+      expect(passiveReplies).toHaveLength(1);
+      expect(passiveSuppressed).toBe(true);
+
+      // 5. Logical AND: disabling platform X blocks both direct tag and reply tag for X, while Facebook still works
+      await handleMessageCreate(
+        {
+          author: { bot: false },
+          guildId: "guild-1",
+          client: { user: { id: botId } },
+          memberPermissions: {
+            has: (perm: bigint) => perm === PermissionFlagsBits.Administrator,
+          },
+          content: `<@${botId}> disable:x`,
+          reply: async () => undefined,
+          suppressEmbeds: async () => undefined,
+        },
+        baseDeps
+      );
+
+      fetchCalls = 0;
+      const blockedDirectReplies: unknown[] = [];
+      await handleMessageCreate(
+        {
+          author: { bot: false },
+          guildId: "guild-1",
+          client: { user: { id: botId } },
+          content: `<@${botId}> https://x.com/dev/status/502`,
+          reply: async (opts) => {
+            blockedDirectReplies.push(opts);
+          },
+          suppressEmbeds: async () => undefined,
+        },
+        baseDeps
+      );
+      expect(blockedDirectReplies).toHaveLength(0);
+      expect(fetchCalls).toBe(0);
+
+      const mixedParentReplies: Array<{ content?: string }> = [];
+      const mixedParentMsg: MinimalMessage = {
+        author: { bot: false },
+        guildId: "guild-1",
+        client: { user: { id: botId } },
+        content: "https://x.com/dev/status/503 https://www.facebook.com/reel/777/",
+        reply: async (opts) => {
+          mixedParentReplies.push(opts as { content?: string });
+        },
+        suppressEmbeds: async () => undefined,
+      };
+
+      const replyToMixedTriggerReplies: unknown[] = [];
+      await handleMessageCreate(
+        {
+          author: { bot: false },
+          guildId: "guild-1",
+          client: { user: { id: botId } },
+          content: `<@${botId}>`,
+          reference: { messageId: "msg-mixed" },
+          fetchReference: async () => mixedParentMsg,
+          reply: async (opts) => {
+            replyToMixedTriggerReplies.push(opts);
+          },
+          suppressEmbeds: async () => undefined,
+        },
+        baseDeps
+      );
+
+      expect(replyToMixedTriggerReplies).toHaveLength(0);
+      expect(mixedParentReplies).toHaveLength(1);
+      expect(mixedParentReplies[0]?.content).toContain("https://facebed.com/reel/777/");
+
+      // 6. Explicit "@FastEmbed status" inside a reply still shows status; bot-authored or failed fetchReference is safely ignored
+      const explicitStatusInReply: Array<{ content?: string }> = [];
+      await handleMessageCreate(
+        {
+          author: { bot: false },
+          guildId: "guild-1",
+          client: { user: { id: botId } },
+          content: `<@${botId}> status`,
+          reference: { messageId: "msg-mixed" },
+          fetchReference: async () => mixedParentMsg,
+          reply: async (opts) => {
+            explicitStatusInReply.push(opts as { content?: string });
+          },
+          suppressEmbeds: async () => undefined,
+        },
+        baseDeps
+      );
+      expect(explicitStatusInReply).toHaveLength(1);
+      expect(explicitStatusInReply[0]?.content).toContain("Listener: `disable`");
+
+      let botRefReplied = false;
+      await handleMessageCreate(
+        {
+          author: { bot: false },
+          guildId: "guild-1",
+          client: { user: { id: botId } },
+          content: `<@${botId}>`,
+          reference: { messageId: "msg-bot" },
+          fetchReference: async () => ({
+            author: { bot: true },
+            content: "https://www.facebook.com/reel/888/",
+            reply: async () => {
+              botRefReplied = true;
+            },
+            suppressEmbeds: async () => undefined,
+          }),
+          reply: async () => {
+            botRefReplied = true;
+          },
+          suppressEmbeds: async () => undefined,
+        },
+        baseDeps
+      );
+      expect(botRefReplied).toBe(false);
+
+      await expect(
+        handleMessageCreate(
+          {
+            author: { bot: false },
+            guildId: "guild-1",
+            client: { user: { id: botId } },
+            content: `<@${botId}>`,
+            reference: { messageId: "msg-deleted" },
+            fetchReference: async () => {
+              throw new Error("Unknown Message");
+            },
+            reply: async () => undefined,
+            suppressEmbeds: async () => undefined,
+          },
+          baseDeps
+        )
+      ).resolves.toBeUndefined();
+
+      // 7. Re-enabling listener via "enable:listener" restores passive auto-embed
+      await handleMessageCreate(
+        {
+          author: { bot: false },
+          guildId: "guild-1",
+          client: { user: { id: botId } },
+          memberPermissions: {
+            has: (perm: bigint) => perm === PermissionFlagsBits.ManageGuild,
+          },
+          content: `<@${botId}> enable:listener, x`,
+          reply: async () => undefined,
+          suppressEmbeds: async () => undefined,
+        },
+        baseDeps
+      );
+
+      const restoredReplies: unknown[] = [];
+      await handleMessageCreate(
+        {
+          author: { bot: false },
+          guildId: "guild-1",
+          client: { user: { id: botId } },
+          content: "https://x.com/dev/status/504",
+          reply: async (opts) => {
+            restoredReplies.push(opts);
+          },
+          suppressEmbeds: async () => undefined,
+        },
+        baseDeps
+      );
+      expect(restoredReplies).toHaveLength(1);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

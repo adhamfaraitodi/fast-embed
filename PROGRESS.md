@@ -129,3 +129,14 @@
   - Hanya member dengan izin **`Manage Server` (`ManageGuild`)** atau **`Administrator`** yang dapat mengubah pengaturan server; mention `@FastEmbed` atau `@FastEmbed status` menampilkan daftar platform aktif/nonaktif server saat ini.
   - Link dari platform yang dinonaktifkan di suatu server langsung dilewati sebelum ekstraksi tanpa memengaruhi server Discord lainnya.
 - [x] Verifikasi penuh: `bun run typecheck` (0 errors), `bun run test:bench` (semua budget lolos), & `bun run test:coverage` (**155/155 tests passed, 649 assertions, 95.16% func / 96.19% line coverage**).
+
+---
+
+## Sprint 9: Meta Native Optimization & Per-Server Listener Mode (`enable:listener` / `disable:listener`) — ✅ Completed
+- [x] **Optimasi Native Extractor Facebook & Instagram (`src/extractors/facebook.ts`, `src/extractors/instagram.ts`):**
+  - Early stream cancel saat JSON SSR + metadata selesai dibaca, estimasi `sizeBytes` dari parameter bitrate URL CDN tanpa request `HEAD` berlebih, fallback varian SD otomatis bila HD melebihi batas ukuran, dan penyelamatan halaman watch/video Facebook via `plugins/video.php` sebelum fallback ke proxy eksternal.
+- [x] **Mode Per-Server `enable:listener` & `disable:listener` (`src/utils/guild-settings.ts`, `src/bot/handler.ts`):**
+  - Mendukung perintah admin `enable:listener` (default, auto-embed pasif semua link platform aktif) dan `disable:listener` (spasi setelah `:` opsional, dapat digabung dengan nama platform seperti `@FastEmbed disable:listener, x`).
+  - Saat `disable:listener` aktif, bot hanya menge-embed ketika **di-tag langsung** bersama link (`@FastEmbed https://...`) atau **di-tag pada Discord Reply** ke pesan berisi link (`message.fetchReference()`), dengan membalas serta menjalankan `suppressEmbeds(true)` pada pesan sumber pemilik URL.
+  - Menerapkan logika **AND** ketat antara status platform dan mode listener (`isPlatformEnabled && (isListenerEnabled || botMentioned)`), menampilkan status `Listener` pada `@FastEmbed status`, serta mempertahankan kompatibilitas baca 100% terhadap format array `data/guild-settings.json` dari Sprint 8.
+- [x] Verifikasi penuh: `bun run typecheck` (0 errors), `bun run test:bench` (semua budget lolos), & `bun run test:coverage` (**169/169 tests passed, 729 assertions, 93.90% func / 96.24% line coverage**).

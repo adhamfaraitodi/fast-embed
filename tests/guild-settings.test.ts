@@ -5,8 +5,21 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   ALL_PLATFORMS,
   GuildSettingsStore,
+  hasBotMention,
   parseBotMentionCommand,
 } from "../src/utils/guild-settings";
+
+describe("hasBotMention", () => {
+  const botId = "999888777666555444";
+
+  test("detects standard and nickname bot mentions accurately", () => {
+    expect(hasBotMention(`<@${botId}> https://x.com/a/status/1`, botId)).toBe(true);
+    expect(hasBotMention(`cek <@!${botId}>`, botId)).toBe(true);
+    expect(hasBotMention(`<@111222333> https://x.com/a/status/1`, botId)).toBe(false);
+    expect(hasBotMention(`999888777666555444`, botId)).toBe(false);
+    expect(hasBotMention(`<@${botId}>`, null)).toBe(false);
+  });
+});
 
 describe("parseBotMentionCommand", () => {
   const botId = "999888777666555444";
@@ -57,9 +70,47 @@ describe("parseBotMentionCommand", () => {
     });
   });
 
-  test("parses status command when bot is mentioned alone or with status", () => {
+  test("parses status command when bot is mentioned alone or with status, except bare mention on reply", () => {
     expect(parseBotMentionCommand(`<@${botId}>`, botId)).toEqual({ kind: "status" });
     expect(parseBotMentionCommand(`  <@!${botId}>   status  `, botId)).toEqual({ kind: "status" });
+    expect(parseBotMentionCommand(`<@${botId}>`, botId, { isReply: true })).toBeNull();
+    expect(parseBotMentionCommand(`<@${botId}> status`, botId, { isReply: true })).toEqual({
+      kind: "status",
+    });
+  });
+
+  test("parses enable:listener and disable:listener standalone or combined with platforms", () => {
+    expect(parseBotMentionCommand(`<@${botId}> enable: listener`, botId)).toEqual({
+      kind: "update",
+      enable: [],
+      disable: [],
+      listener: true,
+    });
+
+    expect(parseBotMentionCommand(`<@!${botId}> disable:listener`, botId)).toEqual({
+      kind: "update",
+      enable: [],
+      disable: [],
+      listener: false,
+    });
+
+    expect(
+      parseBotMentionCommand(`<@${botId}> disable: listener, x enable:instagram`, botId)
+    ).toEqual({
+      kind: "update",
+      enable: ["instagram"],
+      disable: ["x"],
+      listener: false,
+    });
+
+    expect(
+      parseBotMentionCommand(`<@${botId}> disable:listener enable: listener`, botId)
+    ).toEqual({
+      kind: "update",
+      enable: [],
+      disable: [],
+      listener: true,
+    });
   });
 
   test("returns null when bot is mentioned in normal conversation without command keywords", () => {
@@ -84,10 +135,12 @@ describe("GuildSettingsStore", () => {
     }
   });
 
-  test("defaults all 5 platforms to enabled for unknown guilds or null guildId", async () => {
+  test("defaults all 5 platforms and listener to enabled for unknown guilds or null guildId", async () => {
     const store = await GuildSettingsStore.load(filePath);
 
     expect(store.getEnabledPlatforms("guild-new")).toEqual([...ALL_PLATFORMS]);
+    expect(store.isListenerEnabled("guild-new")).toBe(true);
+    expect(store.isListenerEnabled(null)).toBe(true);
     for (const platform of ALL_PLATFORMS) {
       expect(store.isPlatformEnabled("guild-new", platform)).toBe(true);
       expect(store.isPlatformEnabled(null, platform)).toBe(true);
@@ -123,18 +176,64 @@ describe("GuildSettingsStore", () => {
     });
     expect(updatedA2).toEqual(["x", "instagram", "facebook"]);
 
-    // Verify JSON file contents on disk use strict platform names only
-    const rawJson = JSON.parse(await readFile(filePath, "utf8")) as Record<string, string[]>;
+    // Verify JSON file contents on disk use structured per-guild settings with strict platform names
+    const rawJson = JSON.parse(await readFile(filePath, "utf8")) as Record<
+      string,
+      { platforms: string[]; listener: boolean }
+    >;
     expect(rawJson).toEqual({
-      "guild-a": ["x", "instagram", "facebook"],
-      "guild-b": ["x", "tiktok", "youtube", "facebook"],
+      "guild-a": { platforms: ["x", "instagram", "facebook"], listener: true },
+      "guild-b": { platforms: ["x", "tiktok", "youtube", "facebook"], listener: true },
     });
 
     // Reload from disk in a fresh instance
     const reloaded = await GuildSettingsStore.load(filePath);
     expect(reloaded.getEnabledPlatforms("guild-a")).toEqual(["x", "instagram", "facebook"]);
+    expect(reloaded.isListenerEnabled("guild-a")).toBe(true);
     expect(reloaded.getEnabledPlatforms("guild-b")).toEqual(["x", "tiktok", "youtube", "facebook"]);
     expect(reloaded.getEnabledPlatforms("guild-c")).toEqual([...ALL_PLATFORMS]);
+  });
+
+  test("persists listener disable/enable per guild and deletes entry only when both platforms and listener return to defaults", async () => {
+    const store = await GuildSettingsStore.load(filePath);
+
+    await store.update("guild-tag-only", {
+      enable: [],
+      disable: [],
+      listener: false,
+    });
+    expect(store.isListenerEnabled("guild-tag-only")).toBe(false);
+    expect(store.getEnabledPlatforms("guild-tag-only")).toEqual([...ALL_PLATFORMS]);
+    expect(store.isListenerEnabled("guild-other")).toBe(true);
+
+    const reloaded = await GuildSettingsStore.load(filePath);
+    expect(reloaded.isListenerEnabled("guild-tag-only")).toBe(false);
+    expect(reloaded.getEnabledPlatforms("guild-tag-only")).toEqual([...ALL_PLATFORMS]);
+
+    // Re-enabling listener when all 5 platforms are active removes guild from JSON
+    await reloaded.update("guild-tag-only", {
+      enable: [],
+      disable: [],
+      listener: true,
+    });
+    expect(reloaded.isListenerEnabled("guild-tag-only")).toBe(true);
+    const rawJson = JSON.parse(await readFile(filePath, "utf8")) as Record<string, unknown>;
+    expect(rawJson).toEqual({});
+  });
+
+  test("loads legacy Sprint 8 array format with listener defaulted to true", async () => {
+    const legacyPath = join(tempDir, "legacy-sprint8.json");
+    await writeFile(
+      legacyPath,
+      JSON.stringify({
+        "guild-legacy": ["instagram", "facebook"],
+      }),
+      "utf8"
+    );
+
+    const store = await GuildSettingsStore.load(legacyPath);
+    expect(store.getEnabledPlatforms("guild-legacy")).toEqual(["instagram", "facebook"]);
+    expect(store.isListenerEnabled("guild-legacy")).toBe(true);
   });
 
   test("allows disabling all platforms for a guild and preserves empty array on reload", async () => {
@@ -166,6 +265,8 @@ describe("GuildSettingsStore", () => {
       badPath,
       JSON.stringify({
         "guild-mixed": ["instagram", "ig", "twitter", "facebook", 123],
+        "guild-listener-only-obj": { listener: false },
+        "guild-empty-obj": { unknown: 1 },
         "guild-bad-type": "not-an-array",
       }),
       "utf8"
@@ -173,6 +274,9 @@ describe("GuildSettingsStore", () => {
 
     const store = await GuildSettingsStore.load(badPath);
     expect(store.getEnabledPlatforms("guild-mixed")).toEqual(["instagram", "facebook"]);
+    expect(store.isListenerEnabled("guild-listener-only-obj")).toBe(false);
+    expect(store.getEnabledPlatforms("guild-listener-only-obj")).toEqual([...ALL_PLATFORMS]);
+    expect(store.getEnabledPlatforms("guild-empty-obj")).toEqual([...ALL_PLATFORMS]);
     expect(store.getEnabledPlatforms("guild-bad-type")).toEqual([...ALL_PLATFORMS]);
 
     const corruptPath = join(tempDir, "corrupt.json");

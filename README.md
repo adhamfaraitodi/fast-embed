@@ -28,19 +28,25 @@ Fitur deteksi tambahan:
 
 ---
 
-## Kustomisasi Platform Per Server Discord (Bot Mention)
+## Kustomisasi Platform & Mode Listener Per Server Discord (Bot Mention)
 
-Secara default, kelima platform (`x`, `tiktok`, `youtube`, `instagram`, `facebook`) **aktif** di setiap server. Admin server (**Manage Server** / **Administrator**) dapat mengatur platform mana yang aktif/nonaktif khusus untuk server tersebut dengan me-mention bot di chat:
+Secara default, kelima platform (`x`, `tiktok`, `youtube`, `instagram`, `facebook`) dan mode **`listener`** (auto-embed otomatis di chat) **aktif** di setiap server. Admin server (**Manage Server** / **Administrator**) dapat mengatur platform maupun mode `listener` khusus untuk server tersebut dengan me-mention bot di chat:
 
 ```text
 @FastEmbed enable:instagram,facebook
 @FastEmbed disable:x
-@FastEmbed enable:facebook, instagram disable:x,youtube, tiktok
+@FastEmbed disable:listener
+@FastEmbed enable:listener
+@FastEmbed enable:facebook, instagram disable:x, listener
 @FastEmbed status
 ```
 
-- **Strict Platform Names:** Hanya menerima nama platform resmi (`x`, `tiktok`, `youtube`, `instagram`, `facebook`) tanpa singkatan/alias.
-- **Penyimpanan 1 File JSON:** Disimpan otomatis ke `data/guild-settings.json` (dapat diubah lewat env `GUILD_SETTINGS_PATH`, mis. `/app/data/guild-settings.json` bila memasang Railway Volume di `/app/data` agar tetap awet lintas redeploy).
+- **Mode `listener` (`enable:listener` vs `disable:listener`):**
+  - `enable:listener` *(default)*: Otomatis menge-embed semua link platform aktif yang dikirim di chat.
+  - `disable:listener`: Bot diam pada chat biasa dan **hanya** memberikan embed ketika di-tag langsung bersama link (`@FastEmbed https://...`) atau di-tag lewat **Discord Reply** pada pesan berisi link (reply `@FastEmbed` ke pesan target).
+  - **Logika AND:** Filter platform tetap berlaku di mode tag/reply-tag. Jika suatu server mengatur `disable:x` **dan** `disable:listener`, link `x` yang di-tag manual tetap tidak diproses.
+- **Strict Option Names:** Hanya menerima nama resmi (`x`, `tiktok`, `youtube`, `instagram`, `facebook`, `listener`) tanpa singkatan/alias.
+- **Penyimpanan 1 File JSON:** Disimpan otomatis ke `data/guild-settings.json` (kompatibel mundur dengan format JSON Sprint 8; dapat diubah lewat env `GUILD_SETTINGS_PATH`, mis. `/app/data/guild-settings.json` pada Railway Volume).
 
 ---
 
@@ -139,6 +145,15 @@ Agar setiap server Discord bisa memilih sendiri platform mana yang ingin di-auto
 
 ---
 
+## Ringkasan Sprint 9 (Meta Native Optimization & Mode `enable:listener` / `disable:listener`)
+
+1. **Optimasi Native Extractor Facebook & Instagram (`src/extractors/facebook.ts`, `src/extractors/instagram.ts`):** Early stream termination setelah payload SSR & metadata siap, kalkulasi ukuran video langsung dari parameter bitrate URL CDN tanpa request `HEAD` berlebih, fallback SD saat HD melewati batas ukuran, serta penyelamatan halaman watch/video Facebook lewat `plugins/video.php` sebelum menyentuh proxy eksternal.
+2. **Mode `enable:listener` / `disable:listener` dengan Direct Tag, Reply Tag & Logika AND (`src/utils/guild-settings.ts`, `src/bot/handler.ts`):**
+   - Menambahkan opsi per-server `enable:listener` (default auto-embed) dan `disable:listener` (hanya merespons saat bot di-tag bersama link atau di-tag lewat **Discord Reply** ke pesan berisi link via `fetchReference()`).
+   - Menerapkan logika **AND** dengan setting platform (`isPlatformEnabled && (isListenerEnabled || botMentioned)`) serta menjaga kompatibilitas mundur penuh terhadap format `data/guild-settings.json` dari Sprint 8.
+
+---
+
 ## Static Performance Benchmark
 
 Benchmark statis (zero-network / fixture deterministik menggunakan presisi `Bun.nanoseconds()`) mengukur overhead murni internal bot pada seluruh *hot-path* melalui [`tests/static-benchmark.test.ts`](tests/static-benchmark.test.ts):
@@ -182,17 +197,17 @@ bun run test:coverage
 ```
 
 ### Hasil Test Coverage Terakhir
-Diukur langsung via `bun test --coverage` (**155/155 tests passed, 0 failed, 649 assertions**):
+Diukur langsung via `bun test --coverage` (**169/169 tests passed, 0 failed, 729 assertions**):
 
 | File | % Funcs | % Lines |
 | :--- | ---: | ---: |
-| **All files** | **95.16%** | **96.19%** |
+| **All files** | **93.90%** | **96.24%** |
 | `src/bot/formatter.ts` | 100.00% | 92.58% |
-| `src/bot/handler.ts` | 91.67% | 97.78% |
+| `src/bot/handler.ts` | 92.31% | 98.23% |
 | `src/config.ts` | 100.00% | 97.50% |
-| `src/extractors/facebook.ts` | 83.33% | 95.57% |
+| `src/extractors/facebook.ts` | 76.19% | 96.46% |
 | `src/extractors/index.ts` | 100.00% | 100.00% |
-| `src/extractors/instagram.ts` | 100.00% | 91.72% |
+| `src/extractors/instagram.ts` | 75.00% | 91.61% |
 | `src/extractors/tiktok.ts` | 100.00% | 95.83% |
 | `src/extractors/x.ts` | 100.00% | 97.95% |
 | `src/extractors/youtube.ts` | 100.00% | 92.20% |
@@ -202,7 +217,7 @@ Diukur langsung via `bun test --coverage` (**155/155 tests passed, 0 failed, 649
 | `src/utils/cookies.ts` | 100.00% | 86.67% |
 | `src/utils/format.ts` | 100.00% | 100.00% |
 | `src/utils/gallerydl-fallback.ts` | 80.00% | 93.88% |
-| `src/utils/guild-settings.ts` | 93.75% | 100.00% |
+| `src/utils/guild-settings.ts` | 95.00% | 100.00% |
 | `src/utils/html.ts` | 100.00% | 100.00% |
 | `src/utils/http.ts` | 100.00% | 100.00% |
 | `src/utils/meta-fallback.ts` | 100.00% | 96.77% |
